@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#13271f">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
+  <title>主脑工作台</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <svg class="icon-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-brand" viewBox="0 0 36 36">
+      <circle cx="18" cy="18" r="12.75"></circle>
+      <path d="M18 8.5v19M11.2 13.1c4 0 7 2 7 4.9s-3 4.9-7 4.9M24.8 13.1c-4 0-7 2-7 4.9s3 4.9 7 4.9"></path>
+    </symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20">
+      <path d="M10 4v12M4 10h12"></path>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 20 20">
+      <rect x="4.2" y="8.5" width="11.6" height="8" rx="2"></rect>
+      <path d="M6.8 8.5V6.4a3.2 3.2 0 0 1 6.4 0v2.1M10 11.7v1.7"></path>
+    </symbol>
+    <symbol id="i-refresh" viewBox="0 0 20 20">
+      <path d="M15.6 8.2A6 6 0 1 0 16 12"></path>
+      <path d="M15.8 4.5v3.8h-3.8"></path>
+    </symbol>
+    <symbol id="i-send" viewBox="0 0 20 20">
+      <path d="M3.6 10 16.6 4 13.2 16l-3.3-4.3L3.6 10Z"></path>
+      <path d="m9.9 11.7 3.4-3.5"></path>
+    </symbol>
+    <symbol id="i-edit" viewBox="0 0 20 20">
+      <path d="m12.6 4.6 2.8 2.8M4.3 15.7l1-4.3L13.9 2.8a1.2 1.2 0 0 1 1.7 0l1.6 1.6a1.2 1.2 0 0 1 0 1.7l-8.6 8.6-4.3 1Z"></path>
+      <path d="m5.3 11.4 3.3 3.3"></path>
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 20 20">
+      <path d="m5 5 10 10M15 5 5 15"></path>
+    </symbol>
+  </svg>
+
+  <div id="bootScreen" class="screen screen--boot">
+    <div class="screen-card screen-card--boot">
+      <div class="brand-lockup brand-lockup--centered">
+        <span class="brand-mark brand-mark--large" aria-hidden="true">
+          <svg class="icon brand-gem"><use href="#i-brand"></use></svg>
+        </span>
+        <div>
+          <div class="brand-name brand-name--large">主脑工作台</div>
+          <div class="brand-kicker">内网试用 · 主脑协作</div>
+        </div>
+      </div>
+      <div class="boot-status">
+        <span id="bootSpinner" class="spinner" aria-hidden="true"></span>
+        <p id="bootText" class="screen-message" role="status">正在加载工作台…</p>
+      </div>
+      <div id="bootActions" class="screen-actions" hidden>
+        <button id="bootRetry" class="button-primary" type="button">重试</button>
+        <button id="bootOpenLogin" class="button-secondary" type="button">填写访问令牌</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="loginScreen" class="screen screen--login" hidden>
+    <div class="screen-card login-card" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+      <div class="brand-lockup brand-lockup--centered login-brand">
+        <span class="brand-mark brand-mark--large" aria-hidden="true">
+          <svg class="icon brand-gem"><use href="#i-brand"></use></svg>
+        </span>
+        <div>
+          <div class="brand-name brand-name--large">主脑工作台</div>
+          <div class="brand-kicker">内网试用</div>
+        </div>
+      </div>
+      <div class="login-heading">
+        <p class="eyebrow">安全访问</p>
+        <h1 id="loginTitle">验证访问</h1>
+        <p class="login-copy">输入服务端配置的 APP_TOKEN，仅保存在当前页面内存。</p>
+      </div>
+      <form id="loginForm" class="auth-form" novalidate>
+        <div class="field">
+          <label class="field-label" for="tokenInput">服务访问令牌（不是模型密钥）</label>
+          <div class="secret-field">
+            <input id="tokenInput" class="field-input" type="password" placeholder="服务访问令牌" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button id="tokenToggle" class="field-action" type="button" aria-label="显示访问令牌">显示</button>
+          </div>
+        </div>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <div class="login-actions">
+          <button id="loginCancel" class="button-secondary" type="button" hidden>取消</button>
+          <button id="loginSubmit" class="button-primary button-wide" type="submit">进入工作台</button>
+        </div>
+      </form>
+      <p class="login-footnote">模型密钥由服务端管理，不会在此页面输入或显示。</p>
+    </div>
+  </div>
+
+  <div id="appShell" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand-lockup brand-lockup--sidebar">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon brand-gem"><use href="#i-brand"></use></svg>
+        </span>
+        <div>
+          <div class="brand-name">主脑工作台</div>
+          <div class="brand-kicker">内网试用 · 主脑协作</div>
+        </div>
+      </div>
+
+      <div class="sidebar-body">
+        <div class="sidebar-section-head">
+          <span class="section-label">项目</span>
+          <button id="newProjectBtn" class="sidebar-link" type="button" aria-expanded="false" aria-controls="newProjectForm">
+            <svg class="icon icon--small" aria-hidden="true"><use href="#i-plus"></use></svg>
+            <span>新建</span>
+          </button>
+        </div>
+
+        <form id="newProjectForm" class="new-project-form" novalidate hidden>
+          <label class="sr-only" for="projectNameInput">项目名称</label>
+          <input id="projectNameInput" class="field-input field-input--dark" type="text" placeholder="项目名称" autocomplete="off">
+          <div class="new-project-actions">
+            <button id="projectCreateBtn" class="button-primary button-small" type="submit">创建</button>
+            <button id="projectCancelBtn" class="text-button text-button--light" type="button">取消</button>
+          </div>
+          <p id="projectError" class="form-error form-error--light" role="alert" hidden></p>
+        </form>
+
+        <nav class="project-nav" aria-label="项目切换">
+          <ul id="projectList" class="project-list"></ul>
+        </nav>
+        <p id="projectEmpty" class="sidebar-empty" hidden>还没有项目，先新建一个。</p>
+      </div>
+
+      <div class="sidebar-foot">
+        <div class="sync-line">
+          <span class="live-dot" aria-hidden="true"></span>
+          <span>服务已连接</span>
+          <span id="lastSync" class="sync-time"></span>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-shell">
+      <header class="topbar">
+        <div class="topbar-context">
+          <span class="context-label">当前项目</span>
+          <strong id="topProjectName">—</strong>
+        </div>
+        <div class="topbar-actions">
+          <div id="modelStatus" class="status-chip" role="status" aria-live="polite">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="modelStatusText">读取状态…</span>
+          </div>
+          <button id="tokenBtn" class="icon-button has-label" type="button" title="切换服务访问令牌" aria-label="切换服务访问令牌">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"></use></svg>
+            <span class="button-label">令牌</span>
+          </button>
+          <button id="refreshBtn" class="icon-button has-label" type="button" title="刷新数据" aria-label="刷新数据">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+            <span class="button-label">刷新</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <main class="chat-panel">
+          <header class="chat-header">
+            <div>
+              <p class="eyebrow">主脑对话</p>
+              <h1 id="chatHeading">正在加载…</h1>
+            </div>
+            <button id="feedbackShortcut" class="ghost-button" type="button" title="提交反馈纠正">
+              <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>
+              <span>反馈纠正</span>
+            </button>
+          </header>
+
+          <div id="modelNotice" class="model-notice" role="status" hidden>
+            <span class="notice-mark" aria-hidden="true">!</span>
+            <span>聊天需要模型。请在服务端 .env 填写模型地址、名称和密钥，重启服务后刷新页面。</span>
+          </div>
+
+          <div id="messageScroll" class="message-scroll">
+            <div id="chatEmpty" class="chat-empty">
+              <div class="chat-empty-art" aria-hidden="true">
+                <svg class="icon brand-gem"><use href="#i-brand"></use></svg>
+              </div>
+              <h2 id="chatEmptyTitle">正在加载…</h2>
+              <p id="chatEmptyText">请稍候</p>
+            </div>
+            <div id="messageList" class="message-list" role="log" aria-live="polite" aria-relevant="additions"></div>
+          </div>
+
+          <div class="composer-wrap">
+            <form id="chatForm" class="composer" novalidate>
+              <label class="sr-only" for="chatInput">给主脑发消息</label>
+              <textarea id="chatInput" class="composer-input" rows="1" placeholder="向主脑描述你的问题或决定…" spellcheck="false"></textarea>
+              <button id="chatSend" class="send-button" type="submit" aria-label="发送消息">
+                <span class="send-label">发送</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-send"></use></svg>
+              </button>
+            </form>
+            <div class="composer-meta">
+              <p id="chatError" class="form-error" role="alert" hidden></p>
+              <p class="composer-hint">Enter 发送 · Shift+Enter 换行</p>
+            </div>
+          </div>
+        </main>
+
+        <aside class="insight-panel" aria-label="简报与工作记录">
+          <div id="tabBar" class="tab-bar" role="tablist" aria-label="工作台视图">
+            <button id="tab-brief" class="tab-button is-active" type="button" role="tab" aria-selected="true" aria-controls="panel-brief" data-tab="brief">简报</button>
+            <button id="tab-work" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="panel-work" tabindex="-1" data-tab="work">
+              <span>记录</span>
+              <span id="badgeWork" class="tab-badge" hidden></span>
+            </button>
+            <button id="tab-prefs" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="panel-prefs" tabindex="-1" data-tab="prefs">
+              <span>偏好</span>
+              <span id="badgePrefs" class="tab-badge" hidden></span>
+            </button>
+            <button id="tab-insights" class="tab-button" type="button" role="tab" aria-selected="false" aria-controls="panel-insights" tabindex="-1" data-tab="insights">经验</button>
+          </div>
+
+          <div class="insight-scroll">
+            <section id="panel-brief" class="tab-panel" role="tabpanel" aria-labelledby="tab-brief">
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">每日摘要</p>
+                  <h2 id="briefHeading">今日简报</h2>
+                </div>
+                <div class="panel-heading-side">
+                  <span id="briefDate" class="date-badge">—</span>
+                  <button id="briefTodayBtn" class="text-button" type="button" hidden>返回今日</button>
+                </div>
+              </div>
+              <div id="briefBody" class="brief-body"></div>
+              <form id="briefDateForm" class="brief-history" novalidate>
+                <label class="field-label" for="briefDateInput">查看往日简报</label>
+                <div class="history-controls">
+                  <input id="briefDateInput" class="field-input" type="date">
+                  <button id="briefDateBtn" class="button-secondary" type="submit">查看</button>
+                </div>
+                <p id="briefDateError" class="form-error" role="alert" hidden></p>
+              </form>
+            </section>
+
+            <section id="panel-work" class="tab-panel" role="tabpanel" aria-labelledby="tab-work" hidden>
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">工作记录</p>
+                  <h2>进展与决定</h2>
+                </div>
+              </div>
+              <form id="workForm" class="stack-form" novalidate>
+                <fieldset id="workFields" class="form-fields">
+                  <legend class="sr-only">添加项目记录</legend>
+                  <div class="form-row form-row--work">
+                    <div class="field">
+                      <label class="field-label" for="workTitle">标题</label>
+                      <input id="workTitle" class="field-input" type="text" placeholder="例如：完成数据核对" autocomplete="off">
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="workStatus">状态</label>
+                      <select id="workStatus" class="field-input">
+                        <option value="success">成功</option>
+                        <option value="failure">失败</option>
+                        <option value="decision">待决策</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label class="field-label" for="workDetail">详情 <span class="optional">（可选）</span></label>
+                    <textarea id="workDetail" class="field-input field-textarea" rows="2" placeholder="补充结果或下一步"></textarea>
+                  </div>
+                  <button id="workSubmit" class="button-primary button-full" type="submit">添加记录</button>
+                  <p id="workError" class="form-error" role="alert" hidden></p>
+                </fieldset>
+              </form>
+              <div class="section-heading section-heading--list">
+                <h3>项目记录</h3>
+                <span id="workCount" class="section-count"></span>
+              </div>
+              <div id="workList" class="item-list"></div>
+            </section>
+
+            <section id="panel-prefs" class="tab-panel" role="tabpanel" aria-labelledby="tab-prefs" hidden>
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">反馈与偏好</p>
+                  <h2>协作偏好</h2>
+                </div>
+              </div>
+              <form id="feedbackForm" class="stack-form" novalidate>
+                <fieldset id="feedbackFields" class="form-fields">
+                  <legend class="sr-only">提交反馈纠正</legend>
+                  <div class="field">
+                    <label class="field-label" for="feedbackInput">纠正主脑的理解</label>
+                    <textarea id="feedbackInput" class="field-input field-textarea" rows="2" placeholder="告诉主脑哪里理解偏了、以后应怎么做…"></textarea>
+                  </div>
+                  <button id="feedbackSubmit" class="button-primary button-full" type="submit">提交纠正</button>
+                  <p id="feedbackError" class="form-error" role="alert" hidden></p>
+                </fieldset>
+              </form>
+              <div class="section-heading section-heading--list">
+                <h3>项目偏好</h3>
+                <span id="preferenceCount" class="section-count"></span>
+              </div>
+              <div id="preferenceList" class="item-list"></div>
+            </section>
+
+            <section id="panel-insights" class="tab-panel" role="tabpanel" aria-labelledby="tab-insights" hidden>
+              <div class="panel-heading">
+                <div>
+                  <p class="eyebrow">经验与机会</p>
+                  <h2>可复用的发现</h2>
+                </div>
+              </div>
+              <div class="section-heading section-heading--first">
+                <h3>项目经验</h3>
+                <span id="lessonCount" class="section-count"></span>
+              </div>
+              <div id="lessonList" class="item-list"></div>
+              <div class="section-heading section-heading--list">
+                <h3>跨项目机会</h3>
+                <span id="opportunityCount" class="section-count"></span>
+              </div>
+              <div id="opportunityList" class="item-list"></div>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastRegion" class="toast-region" aria-live="polite"></div>
+
+  <noscript>
+    <div class="noscript">需要启用 JavaScript 才能使用主脑工作台。</div>
+  </noscript>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

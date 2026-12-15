@@ -1,0 +1,9 @@
+*
+!brain/
+!brain/*.py
+!web/
+!web/*.html
+!web/*.css
+!web/*.js
+!run.py
+**/__pycache__

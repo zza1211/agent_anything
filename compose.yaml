@@ -1,0 +1,17 @@
+services:
+  brain:
+    build: .
+    environment:
+      APP_TOKEN: ${APP_TOKEN:?Set APP_TOKEN in .env before using Compose}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MODEL_TIMEOUT: ${MODEL_TIMEOUT:-90}
+      BRIEF_HOUR: ${BRIEF_HOUR:-18}
+    ports:
+      - "${APP_HOST:-127.0.0.1}:${APP_PORT:-8787}:8787"
+    volumes:
+      - brain-data:/app/data
+    restart: unless-stopped
+volumes:
+  brain-data:
