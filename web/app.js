@@ -27,6 +27,7 @@
   const RUN_ROLES = Object.freeze({ chief: "主脑", worker: "Worker" });
   const RUN_STAGES = Object.freeze({ plan: "规划", work: "执行", final: "收尾", direct: "直接" });
   const RUN_STATUSES = Object.freeze({ ok: "成功", failed: "失败" });
+  const RUN_EXECUTORS = Object.freeze({ opencode: "OpenCode", chat: "Chat" });
   const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
   const $ = (id) => document.getElementById(id);
@@ -133,13 +134,16 @@
   let briefBusy = false;
   let previousFocus = null;
   let selectedWorker = "auto";
+  let localFailures = [];
+  let localFailureSeq = 0;
 
   class ApiError extends Error {
-    constructor(message, status = 0, unauthorized = false) {
+    constructor(message, status = 0, unauthorized = false, payload = null) {
       super(message);
       this.name = "ApiError";
       this.status = status;
       this.unauthorized = unauthorized;
+      this.payload = payload;
     }
   }
 
@@ -243,6 +247,43 @@
     };
   }
 
+  function normalizeRuns(rawRuns) {
+    return asArray(rawRuns)
+      .filter((run) => run && typeof run === "object")
+      .map((run) => ({
+        role: asText(run.role),
+        name: asText(run.name),
+        model: asText(run.model),
+        stage: asText(run.stage),
+        status: asText(run.status),
+        task: asText(run.task),
+        output: asText(run.output),
+        executor: asText(run.executor),
+        tools: asArray(run.tools).map(asText).filter((item) => item.length > 0),
+        changed: asArray(run.changed).map(asText).filter((item) => item.length > 0),
+        check: asText(run.check),
+      }));
+  }
+
+  function runsSignature(runs) {
+    return JSON.stringify(runs.map((run) => [
+      run.role, run.name, run.model, run.stage, run.status, run.task, run.output,
+      run.executor, run.tools, run.changed, run.check,
+    ]));
+  }
+
+  function addLocalFailure(projectId, errorMessage, runs) {
+    localFailures.push({
+      id: "local-failure-" + (++localFailureSeq),
+      project_id: projectId,
+      role: "assistant",
+      content: "本次请求未完成：" + errorMessage,
+      created_at: new Date().toISOString(),
+      runs,
+      localFailure: true,
+    });
+  }
+
   function normalizeState(raw) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
       throw new ApiError("服务返回的数据格式无法识别。");
@@ -258,6 +299,11 @@
           name: asText(worker.name),
           model: asText(worker.model),
           description: asText(worker.description),
+          executor: asText(worker.executor),
+          project_id: worker.project_id === undefined ? null : worker.project_id,
+          mode: asText(worker.mode),
+          auto: typeof worker.auto === "boolean" ? worker.auto : null,
+          check: asText(worker.check),
         })),
       projects: asArray(raw.projects)
         .filter((project) => project && typeof project === "object"
@@ -271,17 +317,7 @@
           role: asText(message.role),
           content: asText(message.content),
           created_at: asText(message.created_at),
-          runs: asArray(message.runs)
-            .filter((run) => run && typeof run === "object")
-            .map((run) => ({
-              role: asText(run.role),
-              name: asText(run.name),
-              model: asText(run.model),
-              stage: asText(run.stage),
-              status: asText(run.status),
-              task: asText(run.task),
-              output: asText(run.output),
-            })),
+          runs: normalizeRuns(message.runs),
         })),
       preferences: asArray(raw.preferences)
         .filter((preference) => preference && typeof preference === "object")
@@ -436,12 +472,14 @@
     if (response.status === 401) {
       const message = serverMessage || "访问令牌无效或已失效，请重新输入。";
       handleUnauthorized(message);
-      throw new ApiError(message, 401, true);
+      throw new ApiError(message, 401, true, payload);
     }
     if (!response.ok) {
       throw new ApiError(
         serverMessage || `请求未完成（HTTP ${response.status}）。`,
         response.status,
+        false,
+        payload,
       );
     }
     if (!hasJson || payload === null || typeof payload !== "object") {
@@ -455,6 +493,19 @@
     try {
       const raw = await apiRequest(API.state);
       const next = normalizeState(raw);
+      if (localFailures.length > 0) {
+        const known = new Set();
+        next.messages.forEach((message) => {
+          if (message.runs.length > 0) {
+            known.add(String(message.project_id) + "|" + runsSignature(message.runs));
+          }
+        });
+        localFailures = localFailures.filter(
+          (failure) => failure.runs.length === 0
+            || !known.has(String(failure.project_id) + "|" + runsSignature(failure.runs)),
+        );
+      }
+      if (fromLogin) localFailures = [];
       applyState(next);
       authorized = true;
       dom.bootScreen.hidden = true;
@@ -486,6 +537,7 @@
   }
 
   function applyState(next) {
+    const previousProjectId = selectedProjectId;
     appState = next;
     const selectedExists = appState.projects.some(
       (project) => sameId(project.id, selectedProjectId),
@@ -493,6 +545,7 @@
     if (!selectedExists) {
       selectedProjectId = appState.projects.length > 0 ? appState.projects[0].id : null;
     }
+    if (!sameId(previousProjectId, selectedProjectId)) selectedWorker = "auto";
     if (appState.projects.length === 0 && !autoOpenedNewProject) {
       newProjectOpen = true;
       autoOpenedNewProject = true;
@@ -557,29 +610,80 @@
     return option;
   }
 
-  function updateWorkerHelp(workers = appState ? appState.workers : []) {
+  function workerAvailableForProject(worker, projectId) {
+    if (projectId === null || projectId === undefined) return false;
+    if (worker.project_id !== null && worker.project_id !== undefined) {
+      return sameId(worker.project_id, projectId);
+    }
+    return worker.executor !== "opencode";
+  }
+
+  function workersForCurrentProject() {
+    const project = currentProject();
+    if (!project || !appState) return [];
+    return appState.workers.filter(
+      (worker) => workerAvailableForProject(worker, project.id),
+    );
+  }
+
+  function workerCapabilityTags(worker) {
+    const tags = [];
+    if (worker.executor === "opencode") {
+      tags.push(["OpenCode", "executor"]);
+    } else if (worker.executor && worker.executor !== "chat") {
+      tags.push([worker.executor, "executor"]);
+    }
+    if (worker.mode === "edit") tags.push(["可写", "write"]);
+    else if (worker.mode === "read") tags.push(["只读", "read"]);
+    else if (worker.mode) tags.push([worker.mode, "neutral"]);
+    if (worker.check === "unittest") tags.push(["运行测试", "check-on"]);
+    else if (worker.check === "none") tags.push(["不运行测试", "check-off"]);
+    else if (worker.check) tags.push(["测试：" + worker.check, "check-on"]);
+    if (worker.executor === "opencode" || typeof worker.auto === "boolean") {
+      tags.push(worker.auto === true ? ["可自动", "auto"] : ["仅手动", "manual"]);
+    }
+    return tags;
+  }
+
+  function workerPermissionText(worker) {
+    return workerCapabilityTags(worker).map((tag) => tag[0]).join(" · ");
+  }
+
+  function updateWorkerHelp(workers = workersForCurrentProject()) {
     if (!workers || workers.length === 0) {
       dom.workerHelp.textContent = "";
       return;
     }
     let text = "";
     if (selectedWorker === "auto") {
-      text = "由主脑决定是否分派 Worker。";
+      text = "由主脑决定是否分派。";
+      if (workers.some((w) => w.executor === "opencode")) {
+        text += "仅手动的成员不会参与。";
+      }
     } else if (selectedWorker === "none") {
       text = "本次不委派 Worker，由主脑直接处理。";
     } else if (selectedWorker === "all") {
-      text = "全部成员参与。分工格式异常时，各成员会收到本次消息原文。";
+      text = workers.some((w) => w.executor === "opencode")
+        ? "包括仅手动的 OpenCode 成员，可写成员可能修改文件。分工无效时停止。"
+        : "全部成员参与。分工格式异常时，各成员会收到本次消息原文。";
     } else {
       const worker = workers.find((item) => item.id === selectedWorker);
-      text = worker
-        ? (worker.description || workerDisplayName(worker)) + "。分工格式异常时将收到本次消息原文。"
-        : "由主脑决定是否分派 Worker。";
+      if (!worker) {
+        text = "由主脑决定是否分派。";
+      } else {
+        const description = (worker.description || workerDisplayName(worker))
+          .replace(/[。.!！?？]+$/, "");
+        const permissions = workerPermissionText(worker);
+        text = description + "。"
+          + (permissions ? `权限：${permissions}。` : "")
+          + (worker.executor === "opencode" ? "分工无效时停止。" : "分工格式异常时将收到本次消息原文。");
+      }
     }
     dom.workerHelp.textContent = text;
   }
 
   function renderWorkerControls() {
-    const workers = appState ? appState.workers : [];
+    const workers = workersForCurrentProject();
     dom.workerSelect.replaceChildren();
     dom.workerRoster.replaceChildren();
     dom.workerHelp.textContent = "";
@@ -599,9 +703,13 @@
     const group = node("optgroup");
     group.label = "指定 Worker";
     workers.forEach((worker) => {
-      group.append(workerOption(worker.id, `${workerDisplayName(worker)} · ${workerModelName(worker)}`));
+      const executor = worker.executor === "opencode" ? "OpenCode · " : "";
+      group.append(workerOption(
+        worker.id,
+        `${executor}${workerDisplayName(worker)} · ${workerModelName(worker)}`,
+      ));
     });
-    dom.workerSelect.append(group, workerOption("all", "全部 Worker"));
+    dom.workerSelect.append(group, workerOption("all", "当前项目全部 Worker"));
 
     const allowed = ["auto", "none", "all"].concat(workers.map((worker) => worker.id));
     if (!allowed.includes(selectedWorker)) selectedWorker = "auto";
@@ -610,10 +718,24 @@
     workers.forEach((worker) => {
       const chip = node("span", "worker-chip");
       chip.setAttribute("role", "listitem");
-      chip.append(
+      const main = node("span", "worker-chip-main");
+      main.append(
         node("span", "worker-chip-name", workerDisplayName(worker)),
         node("span", "worker-chip-model", workerModelName(worker)),
       );
+      chip.append(main);
+      const capabilities = workerCapabilityTags(worker);
+      if (capabilities.length > 0) {
+        const capabilityLine = node("span", "worker-capabilities");
+        capabilities.forEach(([label, modifier]) => {
+          capabilityLine.append(node(
+            "span",
+            "worker-tag worker-tag--" + modifier,
+            label,
+          ));
+        });
+        chip.append(capabilityLine);
+      }
       dom.workerRoster.append(chip);
     });
     updateWorkerHelp(workers);
@@ -621,7 +743,7 @@
 
   function onWorkerChange() {
     selectedWorker = dom.workerSelect.value || "auto";
-    updateWorkerHelp();
+    updateWorkerHelp(workersForCurrentProject());
   }
 
   function projectInitial(name) {
@@ -721,11 +843,62 @@
       node("p", "run-text", run.output || "未记录结果"),
     );
     item.append(task, output);
+
+    const hasTrace = run.executor === "opencode"
+      || run.tools.length > 0
+      || run.changed.length > 0
+      || Boolean(run.check);
+    if (hasTrace) {
+      const trace = node("dl", "run-trace");
+      const addRow = (label, valueNode) => {
+        const row = node("div", "run-trace-row");
+        const value = node("dd", "run-trace-value");
+        value.append(valueNode);
+        row.append(node("dt", "run-trace-label", label), value);
+        trace.append(row);
+      };
+
+      addRow(
+        "执行器",
+        node(
+          "span",
+          "run-executor" + (run.executor ? "" : " run-trace-empty"),
+          RUN_EXECUTORS[run.executor] || run.executor || "未记录执行器",
+        ),
+      );
+
+      const tools = node("span", "run-chip-list");
+      if (run.tools.length > 0) {
+        run.tools.forEach((tool) => tools.append(node("span", "run-chip run-chip--tool", tool)));
+      } else {
+        tools.append(node("span", "run-trace-empty", "未记录工具"));
+      }
+      addRow("工具", tools);
+
+      const changed = node("span", "run-chip-list");
+      if (run.changed.length > 0) {
+        run.changed.forEach((file) => changed.append(node("span", "run-chip run-chip--path", file)));
+      } else {
+        changed.append(node("span", "run-trace-empty", "未记录改动"));
+      }
+      addRow("写回", changed);
+
+      addRow(
+        "测试",
+        node(
+          "span",
+          "run-check" + (run.check ? "" : " run-trace-empty"),
+          run.check || "未记录测试结论",
+        ),
+      );
+      item.append(trace);
+    }
     return item;
   }
 
-  function buildRunDetails(runs) {
+  function buildRunDetails(runs, expanded = false) {
     const details = node("details", "run-details");
+    details.open = expanded === true;
     const summary = node("summary", "run-summary");
     const models = [...new Set(runs.map((run) => run.model).filter(Boolean))];
     const meta = models.length > 0
@@ -743,19 +916,26 @@
 
   function buildMessage(message) {
     const isUser = message.role === "user";
-    const article = node("article", "message " + (isUser ? "message--user" : "message--assistant"));
-    const avatar = node("div", "message-avatar", isUser ? "我" : "脑");
+    const isFailure = message.localFailure === true;
+    const article = node(
+      "article",
+      "message " + (isUser ? "message--user" : "message--assistant")
+        + (isFailure ? " message--failed" : ""),
+    );
+    const avatar = node("div", "message-avatar", isFailure ? "!" : isUser ? "我" : "脑");
     avatar.setAttribute("aria-hidden", "true");
     const body = node("div", "message-body");
     const meta = node("div", "message-meta");
-    const author = isUser ? "我" : message.role === "assistant" ? "主脑" : (message.role || "消息");
+    const author = isFailure
+      ? "执行失败"
+      : isUser ? "我" : message.role === "assistant" ? "主脑" : (message.role || "消息");
     const authorNode = node("span", "message-author", author);
     const timeNode = node("time", "message-time", formatTimestamp(message.created_at));
     meta.append(authorNode, timeNode);
     const content = node("div", "message-content", message.content);
     body.append(meta, content);
     if (message.role === "assistant" && message.runs.length > 0) {
-      body.append(buildRunDetails(message.runs));
+      body.append(buildRunDetails(message.runs, isFailure));
     }
     article.append(avatar, body);
     return article;
@@ -764,9 +944,20 @@
   function renderChat() {
     const project = currentProject();
     dom.chatHeading.textContent = project ? project.name : "尚未创建项目";
-    const messages = project && appState
+    const serverMessages = project && appState
       ? appState.messages.filter((message) => sameId(message.project_id, project.id))
       : [];
+    const failures = project
+      ? localFailures.filter((failure) => sameId(failure.project_id, project.id))
+      : [];
+    const messages = serverMessages.concat(failures).sort((left, right) => {
+      const leftTime = Date.parse(left.created_at);
+      const rightTime = Date.parse(right.created_at);
+      if (Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime !== rightTime) {
+        return leftTime - rightTime;
+      }
+      return 0;
+    });
     dom.messageList.replaceChildren();
     messages.forEach((message) => dom.messageList.append(buildMessage(message)));
 
@@ -1087,6 +1278,7 @@
     if (!appState) return;
     const project = appState.projects.find((item) => sameId(item.id, id));
     if (!project) return;
+    if (!sameId(project.id, selectedProjectId)) selectedWorker = "auto";
     selectedProjectId = project.id;
     clearError(dom.chatError);
     renderAll();
@@ -1153,6 +1345,7 @@
       });
       if (result && result.id !== null && result.id !== undefined) {
         selectedProjectId = result.id;
+        selectedWorker = "auto";
       }
       dom.projectNameInput.value = "";
       newProjectOpen = false;
@@ -1195,9 +1388,10 @@
     chatBusy = true;
     updateChatAvailability();
     const payload = { project_id: project.id, message };
-    if (appState.workers.length > 0) {
+    const availableWorkers = workersForCurrentProject();
+    if (availableWorkers.length > 0) {
       const allowed = ["auto", "none", "all"].concat(
-        appState.workers.map((worker) => worker.id),
+        availableWorkers.map((worker) => worker.id),
       );
       payload.worker = allowed.includes(selectedWorker) ? selectedWorker : "auto";
     }
@@ -1211,7 +1405,18 @@
       if (refreshed) scrollMessagesToBottom();
     } catch (error) {
       if (!(error instanceof ApiError && error.unauthorized)) {
-        setError(dom.chatError, getErrorMessage(error));
+        const failureMessage = getErrorMessage(error);
+        setError(dom.chatError, failureMessage);
+        if (
+          error instanceof ApiError
+          && error.status === 502
+          && error.payload
+          && Array.isArray(error.payload.runs)
+        ) {
+          addLocalFailure(project.id, failureMessage, normalizeRuns(error.payload.runs));
+          renderChat();
+          scrollMessagesToBottom();
+        }
       }
     } finally {
       chatBusy = false;

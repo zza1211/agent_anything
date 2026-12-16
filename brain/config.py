@@ -1,6 +1,7 @@
 """Deployment settings. Never accept model endpoints or secrets from HTTP clients."""
 import os
 import re
+import shutil
 import urllib.parse
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -15,6 +16,7 @@ _RESERVED_WORKER_IDS = frozenset({'auto', 'none', 'all', 'chief'})
 
 @dataclass(frozen=True)
 class Worker:
+    executor = 'chat'
     id: str
     name: str = ''
     description: str = ''
@@ -22,6 +24,17 @@ class Worker:
     base_url: str = ''
     api_key: str = field(default='', repr=False)
     timeout: int = 90
+
+
+@dataclass(frozen=True, kw_only=True)
+class OpenCodeWorker(Worker):
+    executor = 'opencode'
+    binary: Path
+    workspace: Path
+    project_id: int
+    mode: str = 'read'
+    check: str = 'none'
+    auto: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,6 +79,7 @@ class Config:
         if not isinstance(self.workers, tuple):
             raise ValueError('Worker 配置须为元组')
         seen = set()
+        workspaces = []
         for worker in self.workers:
             if not isinstance(worker, Worker):
                 raise ValueError('Worker 配置无效')
@@ -87,6 +101,22 @@ class Config:
                 _endpoint_url(worker.base_url)
             except ModelError:
                 raise ValueError('Worker 模型服务地址无效') from None
+            if isinstance(worker, OpenCodeWorker):
+                folder = worker.workspace.resolve()
+                if not worker.binary.is_file() or not os.access(worker.binary,os.X_OK):
+                    raise ValueError('找不到可执行的 OpenCode，请设置 OPENCODE_BIN')
+                if os.name == 'nt' and worker.binary.suffix.lower() != '.exe':
+                    raise ValueError('Windows 下 OPENCODE_BIN 请指向原生 opencode.exe')
+                if not folder.is_dir() or folder == Path(folder.anchor):
+                    raise ValueError('OpenCode 需要独立的项目目录')
+                for other in [ROOT.resolve(),self.data.resolve(),*workspaces]:
+                    if folder.is_relative_to(other) or other.is_relative_to(folder):
+                        raise ValueError('OpenCode 项目目录不能与服务、数据库或其他执行目录重叠')
+                workspaces.append(folder)
+                if worker.project_id < 1 or worker.mode not in ('read','edit'):
+                    raise ValueError('OpenCode 需要正确的 PROJECT_ID 和 MODE (read/edit)')
+                if worker.check not in ('none','unittest') or (worker.mode=='read' and worker.check!='none'):
+                    raise ValueError('CHECK 仅允许 none，或在 edit 模式使用 unittest')
         return self
 
 
@@ -112,6 +142,33 @@ def _read_env(root):
             env[key.strip()] = value
     env.update(os.environ)
     return env
+
+
+def _execution_settings(env, prefix):
+    kind = env.get(prefix+'EXECUTOR','chat').strip().lower()
+    if kind == 'chat':
+        return Worker, {}
+    if kind != 'opencode':
+        raise ValueError(prefix+'EXECUTOR 必须为 chat 或 opencode')
+    command = env.get('OPENCODE_BIN') or shutil.which('opencode.exe' if os.name=='nt' else 'opencode')
+    if not command and os.name=='nt':
+        shim = shutil.which('opencode.cmd')
+        if shim:
+            command = Path(shim).parent/'node_modules/opencode-ai/node_modules/opencode-windows-x64/bin/opencode.exe'
+    if not command or not Path(command).is_absolute():
+        raise ValueError('请通过 OPENCODE_BIN 指定 OpenCode 可执行文件的绝对路径')
+    folder = Path(env.get(prefix+'WORKSPACE',''))
+    if not folder.is_absolute():
+        raise ValueError(prefix+'WORKSPACE 必须指定项目目录绝对路径')
+    project_id = env.get(prefix+'PROJECT_ID','')
+    if not re.fullmatch(r'[1-9][0-9]{0,17}',project_id):
+        raise ValueError(prefix+'PROJECT_ID 必须为工作台中的项目编号')
+    auto = env.get(prefix+'AUTO','false').lower()
+    if auto not in ('true','false'):
+        raise ValueError(prefix+'AUTO 必须为 true 或 false')
+    return OpenCodeWorker, dict(binary=Path(command).resolve(),workspace=folder.resolve(),
+                                project_id=int(project_id),mode=env.get(prefix+'MODE','read'),
+                                check=env.get(prefix+'CHECK','none'),auto=auto=='true')
 
 
 def _worker_configs(env, main):
@@ -173,7 +230,8 @@ def _worker_configs(env, main):
                 timeout = int(raw_timeout)
             except (TypeError, ValueError):
                 raise ValueError('Worker 模型超时须为 1–600 的整数') from None
-        workers.append(Worker(
+        cls, execution = _execution_settings(env, prefix)
+        workers.append(cls(
             id=worker_id,
             name=name or worker_id,
             description=description,
@@ -181,6 +239,7 @@ def _worker_configs(env, main):
             base_url=base_url,
             api_key=api_key,
             timeout=timeout,
+            **execution,
         ))
     return tuple(workers)
 

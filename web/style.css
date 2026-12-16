@@ -1275,6 +1275,23 @@ select.field-input {
   box-shadow: 0 10px 24px rgba(20, 45, 35, 0.14);
 }
 
+.message--failed .message-avatar {
+  color: #fff4ef;
+  background: #a94840;
+  box-shadow: 0 4px 12px rgba(120, 40, 30, 0.16);
+}
+
+.message--failed .message-author {
+  color: #8f3c34;
+}
+
+.message--failed .message-content {
+  color: #6d2f29;
+  background: #fff4f1;
+  border-color: #e5bcb5;
+  box-shadow: 0 8px 22px rgba(120, 50, 40, 0.07);
+}
+
 .run-details {
   max-width: 100%;
   margin-top: 9px;
@@ -1510,6 +1527,87 @@ select.field-input {
   line-height: 1.65;
 }
 
+.run-trace {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px dashed var(--line);
+}
+
+.run-trace-row {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.run-trace-label {
+  margin: 0;
+  color: #7d8880;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.55;
+  letter-spacing: 0.06em;
+}
+
+.run-trace-value {
+  min-width: 0;
+  margin: 0;
+}
+
+.run-executor {
+  overflow-wrap: anywhere;
+  color: #4e5f55;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+
+.run-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.run-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 6px;
+  overflow-wrap: anywhere;
+  color: #4f5f56;
+  background: #f0f3ed;
+  border: 1px solid #d8e0d7;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.8px;
+  line-height: 1.55;
+}
+
+.run-chip--path {
+  color: #6d513d;
+  background: #f7efe5;
+  border-color: #e4d5c1;
+}
+
+.run-check {
+  overflow-wrap: anywhere;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.run-trace-empty {
+  color: #8c938d;
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
 .chat-empty {
   max-width: 390px;
   margin: clamp(20px, 8vh, 86px) auto 20px;
@@ -1626,15 +1724,24 @@ select.field-input {
 }
 
 .worker-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   max-width: 100%;
-  padding: 3px 6px;
+  padding: 4px 7px;
   background: #f8f4ec;
   border: 1px solid #e1d9cd;
   border-radius: 8px;
   line-height: 1.4;
+}
+
+.worker-chip-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
 }
 
 .worker-chip-name {
@@ -1655,6 +1762,53 @@ select.field-input {
   font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.worker-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.worker-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  color: #59665f;
+  white-space: nowrap;
+  background: #edf0ec;
+  border-radius: 5px;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+.worker-tag--executor,
+.worker-tag--write {
+  color: #8b4c2c;
+  background: #f5e5d9;
+}
+
+.worker-tag--read,
+.worker-tag--auto {
+  color: #2d6c56;
+  background: #e4f1e8;
+}
+
+.worker-tag--check-on {
+  color: #2b5f69;
+  background: #e5f0f1;
+}
+
+.worker-tag--check-off,
+.worker-tag--neutral {
+  color: #6c746f;
+  background: #edf0ec;
+}
+
+.worker-tag--manual {
+  color: #8a6325;
+  background: #f5ecd9;
 }
 
 .dispatch-help {
