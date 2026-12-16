@@ -5,7 +5,7 @@ import threading
 from contextlib import contextmanager, closing
 from datetime import datetime, date, timedelta, timezone
 
-from . import model
+from . import model, team
 from .insights import lesson, opportunities, tags
 from .preferences import preference, _contains_sensitive
 
@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects,
   role TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS chat_order ON messages(project_id,id);
+CREATE TABLE IF NOT EXISTS traces(
+  message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, steps TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS preferences(
   id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects,
   text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', count INTEGER NOT NULL DEFAULT 1,
@@ -35,9 +37,10 @@ CREATE TABLE IF NOT EXISTS briefs(day TEXT PRIMARY KEY, payload TEXT NOT NULL);
 
 
 class Problem(Exception):
-    def __init__(self, text, code=400):
+    def __init__(self, text, code=400, runs=None):
         super().__init__(text)
         self.code = code
+        self.runs = runs
 
 
 def now():
@@ -99,6 +102,21 @@ def remember_work(db, pid, title, detail, status):
     for topic, text in lesson(title, detail, status):
         db.execute('INSERT OR IGNORE INTO lessons VALUES(?,?,?,?)', (wid,pid,topic,text))
     return wid
+
+
+def track_models(db, pid, runs, stamp):
+    # A successful chief request must not close a different worker's outage.
+    for run in {r['id']:r for r in runs}.values():
+        origin = 'model' if run['role']=='chief' else 'worker:'+run['id']
+        if run['status']=='ok':
+            db.execute('UPDATE work SET resolved_at=? WHERE project_id=? AND origin=? AND resolved_at IS NULL',
+                       (stamp,pid,origin))
+        else:
+            current = db.execute('SELECT id FROM work WHERE project_id=? AND origin=? AND resolved_at IS NULL',
+                                 (pid,origin)).fetchone()
+            if not current:
+                wid = remember_work(db,pid,run['name']+'模型接入失败',run['output'],'failure')
+                db.execute('UPDATE work SET origin=? WHERE id=?',(origin,wid))
 
 
 def build_prompt(db, pid, request):
@@ -169,9 +187,15 @@ class Store:
                 CASE WHEN resolved_at IS NULL THEN status ELSE 'resolved' END AS status
                 FROM work WHERE (status IN ('failure','decision') AND resolved_at IS NULL)
                 OR id IN (SELECT id FROM work ORDER BY id DESC LIMIT 300) ORDER BY id DESC""")
-            messages = rows(db, """SELECT * FROM (SELECT * FROM messages ORDER BY id DESC LIMIT 200)
-                                  ORDER BY id""")
+            messages = rows(db, """SELECT m.*, t.steps FROM
+                              (SELECT * FROM messages ORDER BY id DESC LIMIT 200) AS m
+                              LEFT JOIN traces AS t ON t.message_id=m.id ORDER BY m.id""")
+            for message in messages:
+                steps = message.pop('steps')
+                if steps:
+                    message['runs'] = json.loads(steps)
             return dict(configured=self.config.configured, model=self.config.model, projects=projects,
+                        workers=team.roster(self.config),
                         brief_hour=self.config.brief_hour,
                         messages=messages, work=work, lessons=methods(db),
                         preferences=rows(db,"SELECT * FROM preferences ORDER BY updated_at DESC,id DESC"),
@@ -204,8 +228,12 @@ class Store:
                     return json.loads(saved[0])
             return report(db,day)
 
-    def chat(self, pid, message):
+    def chat(self, pid, message, worker='auto'):
         cfg = self.config
+        if not isinstance(worker,str) or worker not in ('auto','none','all',*(w.id for w in cfg.workers)):
+            raise Problem('无效的 Worker，请选择服务端已配置的成员')
+        if worker=='all' and not cfg.workers:
+            raise Problem('尚未配置 Worker')
         if not cfg.configured:
             raise Problem('请在服务端配置 OPENAI_BASE_URL 和 OPENAI_MODEL 后重启',503)
         lock = self.chat_locks[pid % len(self.chat_locks)]
@@ -214,30 +242,25 @@ class Store:
         try:
             with self.db() as db:
                 prompt = build_prompt(db,pid,message)
+            runs = []
             try:
-                answer = model.complete(prompt, base_url=cfg.base_url, api_key=cfg.api_key,
-                                        model=cfg.model, timeout=cfg.timeout)
-                if len(answer)>32000:
-                    raise model.ModelError('回复过长，请缩小任务范围')
+                answer = team.coordinate(cfg,prompt,worker,runs)
             except model.ModelError as exc:
                 with self.db() as db:
                     db.execute('BEGIN IMMEDIATE')
-                    current = db.execute("""SELECT id FROM work WHERE project_id=? AND
-                                         origin='model' AND resolved_at IS NULL""",(pid,)).fetchone()
-                    if not current:
-                        wid = remember_work(db,pid,'模型接入失败',str(exc),'failure')
-                        db.execute("UPDATE work SET origin='model' WHERE id=?", (wid,))
-                raise Problem(str(exc),502) from None
+                    track_models(db,pid,runs,now())
+                raise Problem(str(exc),502,runs) from None
             with self.db() as db:
+                db.execute('BEGIN IMMEDIATE')
                 stamp = now()
-                db.execute("UPDATE work SET resolved_at=? WHERE project_id=? AND origin='model' AND resolved_at IS NULL",
-                           (stamp,pid))
+                track_models(db,pid,runs,stamp)
                 for role, content in [('user',message),('assistant',answer)]:
                     mid = db.execute('INSERT INTO messages(project_id,role,content,created_at) VALUES(?,?,?,?)',
                                      (pid,role,content,stamp)).lastrowid
                     if role == 'user':
                         candidate(db,pid,message,f'M-{mid}')
-            return {'answer':answer}
+                db.execute('INSERT INTO traces VALUES(?,?)',(mid,json.dumps(runs,ensure_ascii=False)))
+            return {'answer':answer,'runs':runs}
         finally:
             lock.release()
 
@@ -245,7 +268,7 @@ class Store:
         if not isinstance(data,dict):
             raise Problem('请求体须为 JSON 对象')
         if path == '/api/chat':
-            return self.chat(ident(data,'project_id'), field(data,'message',8000))
+            return self.chat(ident(data,'project_id'), field(data,'message',8000),data.get('worker','auto'))
         with self.db() as db:
             if path == '/api/projects':
                 name = field(data,'name',48)

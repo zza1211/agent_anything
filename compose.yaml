@@ -1,8 +1,13 @@
 services:
   brain:
     build: .
+    env_file:
+      - .env
     environment:
       APP_TOKEN: ${APP_TOKEN:?Set APP_TOKEN in .env before using Compose}
+      APP_HOST: 0.0.0.0
+      APP_PORT: 8787
+      DATA_DIR: /app/data
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

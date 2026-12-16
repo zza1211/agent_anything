@@ -91,7 +91,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.dispatch()
         except Problem as exc:
-            self.send(exc.code,{'error':str(exc)})
+            payload = {'error':str(exc)}
+            if exc.runs:
+                payload['runs'] = exc.runs
+            self.send(exc.code,payload)
         except (BrokenPipeError,ConnectionResetError,TimeoutError):
             pass
         except Exception as exc:

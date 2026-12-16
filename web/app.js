@@ -24,6 +24,9 @@
     confirmed: { label: "已确认", className: "badge--confirmed" },
     dismissed: { label: "已忽略", className: "badge--dismissed" },
   });
+  const RUN_ROLES = Object.freeze({ chief: "主脑", worker: "Worker" });
+  const RUN_STAGES = Object.freeze({ plan: "规划", work: "执行", final: "收尾", direct: "直接" });
+  const RUN_STATUSES = Object.freeze({ ok: "成功", failed: "失败" });
   const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
   const $ = (id) => document.getElementById(id);
@@ -57,6 +60,8 @@
     tokenBtn: $("tokenBtn"),
     refreshBtn: $("refreshBtn"),
     chatHeading: $("chatHeading"),
+    chiefModelBadge: $("chiefModelBadge"),
+    chiefModelName: $("chiefModelName"),
     feedbackShortcut: $("feedbackShortcut"),
     modelNotice: $("modelNotice"),
     messageScroll: $("messageScroll"),
@@ -68,6 +73,10 @@
     chatInput: $("chatInput"),
     chatSend: $("chatSend"),
     chatError: $("chatError"),
+    dispatchBar: $("dispatchBar"),
+    workerSelect: $("workerSelect"),
+    workerRoster: $("workerRoster"),
+    workerHelp: $("workerHelp"),
     tabBar: $("tabBar"),
     tabBrief: $("tab-brief"),
     tabWork: $("tab-work"),
@@ -123,6 +132,7 @@
   let refreshBusy = false;
   let briefBusy = false;
   let previousFocus = null;
+  let selectedWorker = "auto";
 
   class ApiError extends Error {
     constructor(message, status = 0, unauthorized = false) {
@@ -241,6 +251,14 @@
       configured: raw.configured === true,
       briefHour: raw.brief_hour,
       model: asText(raw.model),
+      workers: asArray(raw.workers)
+        .filter((worker) => worker && typeof worker === "object" && asText(worker.id) !== "")
+        .map((worker) => ({
+          id: asText(worker.id),
+          name: asText(worker.name),
+          model: asText(worker.model),
+          description: asText(worker.description),
+        })),
       projects: asArray(raw.projects)
         .filter((project) => project && typeof project === "object"
           && project.id !== null && project.id !== undefined)
@@ -253,6 +271,17 @@
           role: asText(message.role),
           content: asText(message.content),
           created_at: asText(message.created_at),
+          runs: asArray(message.runs)
+            .filter((run) => run && typeof run === "object")
+            .map((run) => ({
+              role: asText(run.role),
+              name: asText(run.name),
+              model: asText(run.model),
+              stage: asText(run.stage),
+              status: asText(run.status),
+              task: asText(run.task),
+              output: asText(run.output),
+            })),
         })),
       preferences: asArray(raw.preferences)
         .filter((preference) => preference && typeof preference === "object")
@@ -473,6 +502,7 @@
 
   function renderAll() {
     renderTopbar();
+    renderWorkerControls();
     renderProjects();
     renderNewProjectForm();
     renderChat();
@@ -489,19 +519,109 @@
     dom.topProjectName.textContent = project ? project.name : "尚未创建项目";
     document.title = project ? `${project.name} · 主脑工作台` : "主脑工作台";
 
+    const configured = Boolean(appState && appState.configured);
+    const chiefModel = appState ? appState.model : "";
     dom.modelStatus.classList.remove("is-ok", "is-warn");
-    if (appState && appState.configured) {
+    dom.chiefModelBadge.classList.remove("is-ok", "is-warn");
+    if (configured) {
       dom.modelStatus.classList.add("is-ok");
-      dom.modelStatusText.textContent = appState.model
-        ? `模型已配置 · ${appState.model}`
-        : "模型已配置";
+      dom.modelStatusText.textContent = chiefModel
+        ? `主脑模型 · ${chiefModel}`
+        : "主脑模型已配置";
+      dom.chiefModelBadge.classList.add("is-ok");
+      dom.chiefModelName.textContent = chiefModel || "已配置";
+      dom.chiefModelBadge.removeAttribute("title");
       dom.modelStatus.removeAttribute("title");
     } else {
       dom.modelStatus.classList.add("is-warn");
       dom.modelStatusText.textContent = "模型未配置";
+      dom.chiefModelBadge.classList.add("is-warn");
+      dom.chiefModelName.textContent = "未配置";
+      dom.chiefModelBadge.title = "主脑模型未配置，聊天暂不可用。";
       dom.modelStatus.title = "模型未配置，聊天暂不可用。";
     }
-    dom.modelNotice.hidden = Boolean(appState && appState.configured);
+    dom.modelNotice.hidden = configured;
+  }
+
+  function workerDisplayName(worker) {
+    return worker.name || worker.id || "Worker";
+  }
+
+  function workerModelName(worker) {
+    return worker.model || "模型未注明";
+  }
+
+  function workerOption(value, label) {
+    const option = node("option", "", label);
+    option.value = value;
+    return option;
+  }
+
+  function updateWorkerHelp(workers = appState ? appState.workers : []) {
+    if (!workers || workers.length === 0) {
+      dom.workerHelp.textContent = "";
+      return;
+    }
+    let text = "";
+    if (selectedWorker === "auto") {
+      text = "由主脑决定是否分派 Worker。";
+    } else if (selectedWorker === "none") {
+      text = "本次不委派 Worker，由主脑直接处理。";
+    } else if (selectedWorker === "all") {
+      text = "全部成员参与。分工格式异常时，各成员会收到本次消息原文。";
+    } else {
+      const worker = workers.find((item) => item.id === selectedWorker);
+      text = worker
+        ? (worker.description || workerDisplayName(worker)) + "。分工格式异常时将收到本次消息原文。"
+        : "由主脑决定是否分派 Worker。";
+    }
+    dom.workerHelp.textContent = text;
+  }
+
+  function renderWorkerControls() {
+    const workers = appState ? appState.workers : [];
+    dom.workerSelect.replaceChildren();
+    dom.workerRoster.replaceChildren();
+    dom.workerHelp.textContent = "";
+    if (workers.length === 0) {
+      selectedWorker = "auto";
+      dom.dispatchBar.hidden = true;
+      dom.workerRoster.hidden = true;
+      return;
+    }
+
+    dom.dispatchBar.hidden = false;
+    dom.workerRoster.hidden = false;
+    dom.workerSelect.append(
+      workerOption("auto", "自动 · 由主脑决定"),
+      workerOption("none", "不委派"),
+    );
+    const group = node("optgroup");
+    group.label = "指定 Worker";
+    workers.forEach((worker) => {
+      group.append(workerOption(worker.id, `${workerDisplayName(worker)} · ${workerModelName(worker)}`));
+    });
+    dom.workerSelect.append(group, workerOption("all", "全部 Worker"));
+
+    const allowed = ["auto", "none", "all"].concat(workers.map((worker) => worker.id));
+    if (!allowed.includes(selectedWorker)) selectedWorker = "auto";
+    dom.workerSelect.value = selectedWorker;
+
+    workers.forEach((worker) => {
+      const chip = node("span", "worker-chip");
+      chip.setAttribute("role", "listitem");
+      chip.append(
+        node("span", "worker-chip-name", workerDisplayName(worker)),
+        node("span", "worker-chip-model", workerModelName(worker)),
+      );
+      dom.workerRoster.append(chip);
+    });
+    updateWorkerHelp(workers);
+  }
+
+  function onWorkerChange() {
+    selectedWorker = dom.workerSelect.value || "auto";
+    updateWorkerHelp();
   }
 
   function projectInitial(name) {
@@ -552,6 +672,75 @@
     renderNewProjectForm();
   }
 
+  function buildRunItem(run) {
+    const isWorker = run.role === "worker";
+    const isChief = run.role === "chief";
+    const roleClass = isWorker ? "run-item--worker" : isChief ? "run-item--chief" : "run-item--other";
+    const badgeClass = isWorker
+      ? "run-role-badge--worker"
+      : isChief ? "run-role-badge--chief" : "run-role-badge--other";
+    const failed = run.status === "failed";
+    const item = node(
+      "li",
+      "run-item " + roleClass + (failed ? " run-item--failed" : ""),
+    );
+
+    const head = node("div", "run-head");
+    const actor = node("div", "run-actor");
+    const roleLabel = RUN_ROLES[run.role] || run.role || "执行者";
+    actor.append(node("span", "run-role-badge " + badgeClass, roleLabel));
+    const actorName = run.name || (isWorker ? "Worker" : isChief ? "主脑" : "");
+    if (actorName && actorName !== roleLabel) {
+      actor.append(node("span", "run-name", actorName));
+    }
+
+    const tags = node("div", "run-tags");
+    tags.append(
+      node("span", "run-stage", RUN_STAGES[run.stage] || run.stage || "未标注"),
+      node("span", "run-model", run.model || "模型未注明"),
+    );
+    const statusClass = failed
+      ? "run-status--failed"
+      : run.status === "ok" ? "run-status--ok" : "run-status--other";
+    tags.append(node(
+      "span",
+      "run-status " + statusClass,
+      RUN_STATUSES[run.status] || run.status || "未标注",
+    ));
+    head.append(actor, tags);
+    item.append(head);
+
+    const task = node("div", "run-field");
+    task.append(
+      node("span", "run-field-label", "任务"),
+      node("p", "run-text", run.task || "未记录任务"),
+    );
+    const output = node("div", "run-field");
+    output.append(
+      node("span", "run-field-label", "结果"),
+      node("p", "run-text", run.output || "未记录结果"),
+    );
+    item.append(task, output);
+    return item;
+  }
+
+  function buildRunDetails(runs) {
+    const details = node("details", "run-details");
+    const summary = node("summary", "run-summary");
+    const models = [...new Set(runs.map((run) => run.model).filter(Boolean))];
+    const meta = models.length > 0
+      ? `${runs.length} 步 · ${models.join(" / ")}`
+      : `${runs.length} 步 · 模型未注明`;
+    summary.append(
+      node("span", "run-summary-title", "执行明细"),
+      node("span", "run-summary-meta", meta),
+    );
+    const list = node("ol", "run-list");
+    runs.forEach((run) => list.append(buildRunItem(run)));
+    details.append(summary, list);
+    return details;
+  }
+
   function buildMessage(message) {
     const isUser = message.role === "user";
     const article = node("article", "message " + (isUser ? "message--user" : "message--assistant"));
@@ -565,6 +754,9 @@
     meta.append(authorNode, timeNode);
     const content = node("div", "message-content", message.content);
     body.append(meta, content);
+    if (message.role === "assistant" && message.runs.length > 0) {
+      body.append(buildRunDetails(message.runs));
+    }
     article.append(avatar, body);
     return article;
   }
@@ -585,7 +777,7 @@
       emptyText = "在左侧新建项目后，就可以和主脑一起推进它。";
     } else if (!appState || !appState.configured) {
       emptyTitle = "聊天暂不可用";
-      emptyText = "模型尚未配置；配置完成后刷新页面即可继续。";
+      emptyText = "请配置模型并重启服务，然后刷新页面。";
     } else if (messages.length === 0) {
       emptyTitle = "从第一条消息开始";
       emptyText = "说清目标、已有证据，或一个需要权衡的决定。";
@@ -610,6 +802,7 @@
     const configured = Boolean(appState && appState.configured);
     const ready = Boolean(project && configured && !chatBusy);
     dom.chatInput.disabled = !ready;
+    dom.workerSelect.disabled = !ready;
     dom.chatSend.disabled = !ready;
     dom.chatSend.classList.toggle("is-busy", chatBusy);
     dom.chatForm.classList.toggle("is-disabled", !ready);
@@ -1001,10 +1194,17 @@
     clearError(dom.chatError);
     chatBusy = true;
     updateChatAvailability();
+    const payload = { project_id: project.id, message };
+    if (appState.workers.length > 0) {
+      const allowed = ["auto", "none", "all"].concat(
+        appState.workers.map((worker) => worker.id),
+      );
+      payload.worker = allowed.includes(selectedWorker) ? selectedWorker : "auto";
+    }
     try {
       await apiRequest(API.chat, {
         method: "POST",
-        body: { project_id: project.id, message },
+        body: payload,
       });
       dom.chatInput.value = "";
       const refreshed = await loadState();
@@ -1240,6 +1440,7 @@
     });
 
     dom.chatForm.addEventListener("submit", onChatSubmit);
+    dom.workerSelect.addEventListener("change", onWorkerChange);
     dom.chatInput.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
         event.preventDefault();

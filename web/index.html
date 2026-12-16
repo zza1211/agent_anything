@@ -166,9 +166,14 @@
       <div class="workspace">
         <main class="chat-panel">
           <header class="chat-header">
-            <div>
+            <div class="chat-title-block">
               <p class="eyebrow">主脑对话</p>
               <h1 id="chatHeading">正在加载…</h1>
+              <div id="chiefModelBadge" class="chief-model-badge" role="status" aria-live="polite">
+                <span class="chief-model-pulse" aria-hidden="true"></span>
+                <span class="chief-model-label">主脑模型</span>
+                <span id="chiefModelName" class="chief-model-name">读取中…</span>
+              </div>
             </div>
             <button id="feedbackShortcut" class="ghost-button" type="button" title="提交反馈纠正">
               <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>
@@ -193,6 +198,14 @@
           </div>
 
           <div class="composer-wrap">
+            <div id="dispatchBar" class="dispatch-bar" hidden>
+              <div class="dispatch-picker">
+                <label class="dispatch-label" for="workerSelect">Worker 分派</label>
+                <select id="workerSelect" class="dispatch-select" aria-describedby="workerHelp"></select>
+              </div>
+              <div id="workerRoster" class="worker-roster" role="list" aria-label="可用 Worker" hidden></div>
+              <p id="workerHelp" class="dispatch-help"></p>
+            </div>
             <form id="chatForm" class="composer" novalidate>
               <label class="sr-only" for="chatInput">给主脑发消息</label>
               <textarea id="chatInput" class="composer-input" rows="1" placeholder="向主脑描述你的问题或决定…" spellcheck="false"></textarea>
