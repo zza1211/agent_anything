@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f1e9">
+  <title>主脑工作台 · 个人主脑专属视图</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳到主要内容</a>
+
+  <div class="app-shell" id="app-shell">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#main-content" aria-label="主脑工作台，跳到主要内容">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" focusable="false" aria-hidden="true">
+              <path fill="currentColor" d="M16 2.4c1.25 6.35 4.25 9.7 11.6 11.05v1.1C20.25 15.9 17.25 19.25 16 25.6h-1.1c-1.25-6.35-4.25-9.7-11.6-11.05v-1.1C10.65 12.1 13.65 8.75 14.9 2.4H16Z"/>
+              <circle cx="15.45" cy="14" r="2.75" fill="#0c5c50"/>
+              <circle cx="15.45" cy="14" r="1.05" fill="#f5f0e3"/>
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <span class="brand-title">主脑工作台</span>
+            <span class="brand-sub">个人主脑专属视图</span>
+          </span>
+        </a>
+
+        <nav class="primary-nav" aria-label="主要视图">
+          <button class="nav-tab is-active" id="nav-workspace" type="button" aria-current="page">目标工作台</button>
+          <button class="nav-tab" id="nav-principles" type="button">
+            <span>纠偏与原则</span>
+            <span class="nav-count" id="nav-rule-count" aria-label="生效原则数量">0</span>
+          </button>
+        </nav>
+
+        <div class="top-status" aria-label="模型与同步状态">
+          <div class="model-chip" title="当前主脑模型">
+            <span class="model-label">主脑模型</span>
+            <span class="model-value" id="model-name">读取中…</span>
+          </div>
+          <div class="sync-chip" id="sync-state" data-state="loading" title="同步状态">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="sync-text">正在连接…</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-shell" id="main-content" tabindex="-1">
+      <aside class="sidebar" id="sidebar" aria-label="长期目标列表">
+        <div class="sidebar-head">
+          <div class="sidebar-heading">
+            <h2>长期目标</h2>
+            <span class="count-pill" id="goal-count" aria-label="目标总数">0</span>
+          </div>
+          <button class="btn btn-primary sidebar-cta" id="open-goal-dialog" type="button">
+            <span class="btn-icon" aria-hidden="true">＋</span>
+            <span>交办新目标</span>
+            <span class="btn-trail" aria-hidden="true">→</span>
+          </button>
+        </div>
+
+        <div class="goal-list-loading" id="goal-list-loading" aria-hidden="true">
+          <div class="skeleton skeleton-goal"></div>
+          <div class="skeleton skeleton-goal"></div>
+          <div class="skeleton skeleton-goal"></div>
+        </div>
+        <div class="goal-list" id="goal-list"></div>
+        <p class="goal-list-empty" id="goal-list-empty" hidden>主脑还没有接手目标。从上方交办第一个长期目标。</p>
+
+        <div class="sidebar-foot">
+          <p class="sidebar-note">新目标会交给外部 DeepSeek 拆解推进，请仅使用合成或可公开材料。</p>
+          <a class="board-link" id="board-link" href="#" target="_blank" rel="noopener noreferrer" hidden>
+            打开 Paperclip 工作区 <span aria-hidden="true">↗</span>
+          </a>
+          <p class="poll-note"><span class="poll-dot" aria-hidden="true"></span>每 3 秒同步主脑状态</p>
+        </div>
+      </aside>
+
+      <div class="content-area" id="content-area">
+        <div class="connection-strip" id="connection-strip" role="status" aria-live="polite" hidden>
+          <span class="connection-icon" aria-hidden="true">!</span>
+          <span class="connection-copy">
+            <strong>连接暂时中断</strong>
+            <span id="connection-text">当前显示上次同步的数据。</span>
+          </span>
+          <button class="btn btn-quiet btn-small" id="retry-poll" type="button">立即重试</button>
+        </div>
+
+        <section class="view" id="workspace-view" aria-label="目标工作台">
+          <div class="initial-loading" id="detail-loading" role="status" aria-label="正在读取主脑状态">
+            <span class="sr-only">正在读取主脑状态…</span>
+            <div class="skeleton-hero" aria-hidden="true">
+              <div class="skeleton sk-line sk-w-20"></div>
+              <div class="skeleton sk-line sk-line-lg sk-w-75"></div>
+              <div class="skeleton sk-line sk-w-55"></div>
+              <div class="skeleton sk-block sk-w-75"></div>
+              <div class="sk-tiles">
+                <div class="skeleton sk-tile"></div>
+                <div class="skeleton sk-tile"></div>
+                <div class="skeleton sk-tile"></div>
+                <div class="skeleton sk-tile"></div>
+              </div>
+            </div>
+            <div class="sk-two" aria-hidden="true">
+              <div class="skeleton sk-card"></div>
+              <div class="skeleton sk-card"></div>
+            </div>
+          </div>
+
+          <div class="empty-workspace" id="detail-empty" hidden></div>
+          <article class="goal-detail" id="goal-detail" hidden></article>
+        </section>
+
+        <section class="view" id="principles-view" aria-labelledby="principles-title" hidden>
+          <header class="principles-hero">
+            <div class="principles-hero-copy">
+              <span class="eyebrow">反馈与长期原则</span>
+              <h2 id="principles-title">把纠正，留给下一次判断。</h2>
+              <p>你明确说过的纠偏会存成长期原则。它们不追溯改写已有结论，只在之后交办的新任务里生效。</p>
+            </div>
+            <div class="principles-hero-side">
+              <div class="principle-stat">
+                <strong id="rules-active-count">0</strong>
+                <span>条生效中</span>
+              </div>
+              <div class="principle-stat principle-stat-muted">
+                <strong id="rules-revoked-count">0</strong>
+                <span>条已撤销</span>
+              </div>
+              <button class="btn btn-primary" id="jump-rule-composer" type="button">
+                <span class="btn-icon" aria-hidden="true">＋</span>
+                <span>记下一条纠偏</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="principles-grid">
+            <section class="paper-card composer-card" aria-labelledby="rule-form-title">
+              <div class="section-head section-head-compact">
+                <div class="section-title-group">
+                  <span class="section-index">新纠偏</span>
+                  <h2 id="rule-form-title">记下一条纠偏</h2>
+                </div>
+                <span class="micro-badge">新任务生效</span>
+              </div>
+
+              <form id="rule-form" novalidate>
+                <div class="field">
+                  <div class="field-label-row">
+                    <label for="rule-text">纠偏内容</label>
+                    <span class="char-count" id="rule-count">0 / 300</span>
+                  </div>
+                  <textarea id="rule-text" name="text" rows="4" maxlength="300" placeholder="例如：涉及合规边界时，先列明适用前提，再给结论。" aria-describedby="rule-text-hint rule-error"></textarea>
+                  <p class="field-hint" id="rule-text-hint">写清以后遇到同类任务时，希望主脑怎样调整。</p>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="rule-scope">适用范围</label>
+                    <div class="select-field">
+                      <select id="rule-scope" name="scope">
+                        <option value="all">全部新任务</option>
+                        <option value="study">仅技术研判</option>
+                        <option value="research">仅检索实验</option>
+                      </select>
+                      <span class="select-chevron" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="rule-source">纠偏来源</label>
+                    <div class="select-field">
+                      <select id="rule-source" name="source">
+                        <option value="本人">本人</option>
+                      </select>
+                      <span class="select-chevron" aria-hidden="true"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-alert" id="rule-error" role="alert" hidden></div>
+                <button class="btn btn-primary btn-block" id="rule-submit" type="submit">
+                  <span id="rule-submit-label">存入长期原则</span>
+                  <span class="btn-trail" aria-hidden="true">→</span>
+                </button>
+                <p class="form-privacy">原则会随之后的新任务交给外部 DeepSeek 参考。请只写合成或可公开的内容，勿包含隐私、密钥或未公开信息。</p>
+              </form>
+            </section>
+
+            <section class="rules-panel" aria-labelledby="rules-list-title">
+              <div class="rules-heading-row">
+                <div class="section-title-group">
+                  <span class="section-index">原则库</span>
+                  <h2 id="rules-list-title">已存纠偏与原则</h2>
+                </div>
+                <span class="rules-summary" id="rules-summary">生效 0 · 已撤销 0</span>
+              </div>
+              <p class="rules-loading" id="rules-loading">正在读取长期原则…</p>
+              <div class="rule-list" id="rule-list"></div>
+              <div class="empty-rules" id="rule-empty" hidden>
+                <div class="empty-rules-mark" aria-hidden="true">“</div>
+                <h3>还没有长期原则</h3>
+                <p>当你明确纠正主脑的做法，把它记在这里。下一次交办时，它会成为判断依据。</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <footer class="page-footer">
+          <span>数据每 3 秒自动同步</span>
+          <span>工单由 Paperclip 管理 · 原则与实验记录保存在本机</span>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <dialog class="dialog goal-dialog" id="goal-dialog" aria-labelledby="goal-dialog-title">
+    <div class="dialog-panel">
+      <div class="dialog-head">
+        <div class="dialog-heading">
+          <span class="eyebrow">交办长期目标</span>
+          <h2 id="goal-dialog-title">告诉主脑，要长期推进什么。</h2>
+        </div>
+        <button class="icon-button" id="goal-close" type="button" aria-label="关闭交办窗口">×</button>
+      </div>
+
+      <form id="goal-form" novalidate>
+        <div class="goal-form-scroll" id="goal-form-scroll">
+          <div class="field">
+            <div class="field-label-row">
+              <label for="goal-text">目标内容</label>
+              <span class="char-count" id="goal-char-count">0 / 1800</span>
+            </div>
+            <textarea id="goal-text" name="goal" rows="6" maxlength="1800" placeholder="写清希望主脑长期关注的问题、期望结果，以及可接受的材料范围。" aria-describedby="goal-text-hint goal-error"></textarea>
+            <div class="field-hint-row">
+              <p class="field-hint" id="goal-text-hint">至少 5 个字，可补充背景、交付形式与约束。</p>
+              <button class="text-link" id="goal-example-btn" type="button">填入研究示例 <span aria-hidden="true">↓</span></button>
+            </div>
+          </div>
+
+          <div class="form-alert" id="goal-error" role="alert" hidden></div>
+
+          <fieldset class="mode-fieldset">
+            <legend>主脑的工作方式</legend>
+            <div class="mode-options">
+              <label class="mode-option is-selected" for="goal-mode-study">
+                <input type="radio" id="goal-mode-study" name="goal-mode" value="study" checked>
+                <span class="mode-radio" aria-hidden="true"></span>
+                <span class="mode-copy">
+                  <strong>技术研判</strong>
+                  <span>一般技术研判，仅基于你提供的材料与已有上下文。</span>
+                </span>
+              </label>
+              <label class="mode-option" for="goal-mode-research">
+                <input type="radio" id="goal-mode-research" name="goal-mode" value="research">
+                <span class="mode-radio" aria-hidden="true"></span>
+                <span class="mode-copy">
+                  <strong>检索实验</strong>
+                  <span>合成中文技术条款检索实验，包含执行工具、轮次与复验。</span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="field">
+            <label for="goal-previous">接续一个已完成目标 <span class="label-optional">可选</span></label>
+            <div class="select-field">
+              <select id="goal-previous" name="previous">
+                <option value="">不接续，新开一个目标</option>
+              </select>
+              <span class="select-chevron" aria-hidden="true"></span>
+            </div>
+            <p class="field-hint" id="goal-previous-hint">在前一个目标的结论上附加新要求，不必从头再来。</p>
+          </div>
+
+          <div class="privacy-box">
+            <span class="privacy-icon" aria-hidden="true">i</span>
+            <p><strong>提交前请知悉</strong>主脑会调用外部 DeepSeek 拆解并推进目标，提交目标会产生模型费用。仅可使用合成或可公开的材料，请勿填写个人隐私、密钥或未公开信息。</p>
+          </div>
+        </div>
+
+        <div class="dialog-actions goal-dialog-actions">
+          <button class="btn btn-secondary" id="goal-cancel" type="button">暂不交办</button>
+          <button class="btn btn-primary" id="goal-submit" type="submit">
+            <span id="goal-submit-label">交给主脑</span>
+            <span class="btn-trail" aria-hidden="true">→</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <dialog class="dialog confirm-dialog" id="revoke-dialog" aria-labelledby="revoke-title" aria-describedby="revoke-desc">
+    <div class="dialog-panel">
+      <button class="icon-button dialog-corner-close" id="revoke-close" type="button" aria-label="关闭撤销确认">×</button>
+      <div class="confirm-symbol" aria-hidden="true">
+        <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
+          <path d="M9 7 4 12l5 5M5 12h9a5 5 0 0 1 5 5v1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <span class="eyebrow">撤销长期原则</span>
+      <h2 id="revoke-title">撤回这条纠偏？</h2>
+      <blockquote id="revoke-rule-quote"></blockquote>
+      <p class="confirm-desc" id="revoke-desc">撤销后，之后交办的新任务不再采用它；历史回复、实验与引用记录不会被改写。</p>
+      <p class="revoke-meta" id="revoke-rule-meta"></p>
+      <div class="form-alert" id="revoke-error" role="alert" hidden></div>
+      <div class="dialog-actions">
+        <button class="btn btn-secondary" id="revoke-cancel" type="button">保留原则</button>
+        <button class="btn btn-danger" id="revoke-confirm" type="button">
+          <span id="revoke-confirm-label">确认撤销</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" role="status" aria-live="polite" aria-atomic="false"></div>
+
+  <noscript>
+    <div class="noscript-note">需要启用 JavaScript 才能读取主脑状态、交办目标和记录纠偏。</div>
+  </noscript>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
