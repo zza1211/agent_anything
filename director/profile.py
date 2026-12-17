@@ -71,7 +71,7 @@ def provider():
     return 'https://api.deepseek.com','deepseek-flash'
 
 
-def call_model(payload,base,name):
+def call_model(payload,base,name,prompt=PROMPT):
     key = os.environ.get('PROFILE_API_KEY','')
     if not os.environ.get('PROFILE_BASE_URL','').strip():
         key = os.environ.get('DEEPSEEK_API_KEY','')
@@ -84,19 +84,26 @@ def call_model(payload,base,name):
                 key = ''
         require(key,'未配置 DeepSeek。可以继续本机整理，或配置专用 PROFILE 模型。')
     try:
-        return model.complete([dict(role='system',content=PROMPT),dict(role='user',content=payload)],
-                              api_key=key,model=name,base_url=base,timeout=100)
+        return model.complete([dict(role='system',content=prompt),dict(role='user',content=payload)],
+                              api_key=key,model=name,base_url=base,timeout=100,
+                              json_output=base.rstrip('/')=='https://api.deepseek.com')
     except model.ModelError as exc:
         raise ValueError(str(exc)) from None
 
 
-def validate_output(raw,docs):
+def parse_model_json(raw):
     raw = re.sub(r'^<think>.*?</think>\s*','',raw.strip(),flags=re.S|re.I)
     try:
         obj = json.loads(re.sub(r'^' + chr(96)*3 + r'(?:json)?\s*|\s*' + chr(96)*3 + '$','',raw,flags=re.I))
     except (ValueError,RecursionError):
         raise ValueError('模型没有返回可验证的 JSON，未写入任何认知') from None
-    require(isinstance(obj,dict) and isinstance(obj.get('cards'),list) and len(obj['cards'])<=8,'模型格式不符，未写入')
+    require(isinstance(obj,dict),'模型未返回对象')
+    return obj
+
+
+def validate_output(raw,docs):
+    obj = parse_model_json(raw)
+    require(isinstance(obj.get('cards'),list) and len(obj['cards'])<=8,'模型格式不符，未写入')
     lookup = {d['id']:d['source'] for d in docs}
     for row in obj['cards']:
         require(isinstance(row,dict) and row.get('kind') in KINDS,'推断类别无效，未写入')
@@ -109,6 +116,33 @@ def validate_output(raw,docs):
         statement = text(row,'body',600)
         require(not SECRET.search(statement),'模型结果疑似包含敏感信息，未写入')
     return obj['cards']
+
+
+def save_inferences(lib,db,results,docs,name,pairs=(),reuse=False):
+    saved = []
+    for row in results:
+        prior = db.execute("SELECT id,status FROM cards WHERE kind=? AND body=? AND status!='stale'",
+                           (row['kind'],row['body'].strip())).fetchall()
+        if prior and not reuse:
+            continue
+        if reuse:
+            # Don't import the text or citations of a different investigation into this one.
+            same = next((r for r in prior if
+                         {i[0] for i in db.execute('SELECT evidence FROM basis WHERE card=?',(r['id'],))}
+                         == {d['id'] for d in docs} and
+                         {i[0] for i in db.execute('SELECT evidence FROM refs WHERE card=?',(r['id'],))}
+                         == set(row['refs'])),None)
+            if same:
+                if same['status']!='dismissed' and same['id'] not in saved:
+                    saved.append(same['id'])
+                continue
+        cid = lib.save(row,'主脑推断 · '+name,'pending',db)
+        # Keep actual citations distinct from the full set of inputs to the model.
+        db.executemany('INSERT INTO parents VALUES(?,?)',((cid,p['id']) for p in pairs))
+        db.executemany('INSERT OR IGNORE INTO basis VALUES(?,?)',((cid,d['id']) for d in docs))
+        db.executemany('INSERT OR IGNORE INTO origins VALUES(?,?)',((cid,d['source']) for d in docs))
+        saved.append(cid)
+    return saved
 
 
 def selected_cards(db,pairs):
@@ -210,20 +244,10 @@ class Profile:
         require(hashlib.sha256(payload.encode()).digest()==digest,'材料已变化，请重新预览')
         raw = call_model(payload,base,name)
         results = validate_output(raw,docs)
-        saved = []
         with self.lib.db(True) as db:
             self.lib.evidence(ids,db)
             selected_cards(db,pairs)
-            for row in results:
-                if db.execute("SELECT id FROM cards WHERE kind=? AND body=? AND status!='stale'",
-                              (row['kind'],row['body'].strip())).fetchone():
-                    continue
-                cid = self.lib.save(row,'主脑推断 · '+name,'pending',db)
-                # Keep actual citations distinct from the full set of inputs to the model.
-                db.executemany('INSERT INTO parents VALUES(?,?)',((cid,p['id']) for p in pairs))
-                db.executemany('INSERT OR IGNORE INTO basis VALUES(?,?)',((cid,d['id']) for d in docs))
-                db.executemany('INSERT OR IGNORE INTO origins VALUES(?,?)',((cid,d['source']) for d in docs))
-                saved.append(cid)
+            saved = save_inferences(self.lib,db,results,docs,name,pairs)
         return dict(saved=saved)
 
     def post(self,action,data):

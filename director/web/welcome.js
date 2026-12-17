@@ -185,11 +185,9 @@ function drawHome(){
   const known=data.cards.filter(c=>c.status==='confirmed');
   const started=data.sources.length || data.cards.length;
   $('badge').textContent=pending||'';
-  $('headline').textContent=started?'我对你的了解':'从你最近的工作开始';
   if(started) $('intro').textContent='已接入 '+data.sources.length+' 个工作目录，确认 '+known.length+' 条认知。'+
     (pending?'还有 '+pending+' 条推断等你核对。':'你可以继续补充或纠正。');
-  else $('intro').replaceChildren('选一个项目目录，让我看看最近有哪些进展。',el('br'),'你也可以先聊聊自己的职责、目标和做决定的方式。');
-  $('journey').hidden=!!started;
+  else $('intro').textContent='我会先分清项目进展和你的个人职责。推断会保留出处，未经确认不会作为个人认知交给其他任务。';
   const brief=$('brief');brief.replaceChildren();
   if(started){
     brief.append(line(el('h2','','已确认的认识'),button(pending?'核对 '+pending+' 条推断 →':'查看认知档案 →',()=>{
@@ -316,6 +314,7 @@ async function load(){
     }
   }
   drawSources();drawSelection();drawHome();drawContext();drawCards();drawResults();
+  document.dispatchEvent(new Event('profile-refresh'));
   if(changed && results) await search();
   poll=setTimeout(check,data.sources.some(s=>s.job)?1000:30000);
 }

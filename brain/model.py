@@ -201,13 +201,16 @@ def _content_from(raw: bytes) -> str:
     return content
 
 
-def _request_completion(messages, base_url, api_key, model, timeout) -> str:
+def _request_completion(messages, base_url, api_key, model, timeout, json_output=False) -> str:
     endpoint, clean_messages, api_key, model, timeout = _validate_common(
         messages, base_url, api_key, model, timeout
     )
     try:
+        body = {"model": model, "messages": clean_messages, "stream": False}
+        if json_output:
+            body["response_format"] = {"type": "json_object"}
         payload = json.dumps(
-            {"model": model, "messages": clean_messages, "stream": False},
+            body,
             ensure_ascii=False,
             allow_nan=False,
             separators=(",", ":"),
@@ -277,14 +280,14 @@ def _request_completion(messages, base_url, api_key, model, timeout) -> str:
     return _content_from(raw)
 
 
-def complete(messages, *, base_url, api_key, model, timeout=60) -> str:
+def complete(messages, *, base_url, api_key, model, timeout=60, json_output=False) -> str:
     """Return one assistant message from an OpenAI-compatible endpoint.
 
     All failures are raised as :class:`ModelError`. Exception chaining is removed
     so underlying HTTP/JSON exceptions cannot retain or display raw response data.
     """
     try:
-        return _request_completion(messages, base_url, api_key, model, timeout)
+        return _request_completion(messages, base_url, api_key, model, timeout, json_output)
     except ModelError as exc:
         safe_error = exc
     except TimeoutError:

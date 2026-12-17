@@ -6,6 +6,7 @@
   <title>了解我 · 主脑工作台</title>
   <link rel="stylesheet" href="/welcome.css">
   <script defer src="/welcome.js"></script>
+  <script defer src="/explore.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
@@ -19,11 +20,20 @@
   <div id="message" role="status"></div>
   <section id="home">
     <div class="hero">
-      <div>
-        <div class="eyebrow"><span class="dot"></span>个人主脑　/　建立认知</div>
-        <h1 id="headline">从你最近的工作开始</h1>
-        <p id="intro">选一个项目目录，让我看看最近有哪些进展。<br>你也可以先聊聊自己的职责、目标和做决定的方式。</p>
-        <div class="row"><button class="primary" data-add>＋ 添加工作目录</button><button data-note>先聊聊我</button></div>
+      <div class="commission">
+        <div class="eyebrow"><span class="dot"></span>个人主脑　/　自主探索</div>
+        <h1 id="headline">最近的工作，从哪里看起？</h1>
+        <p>把目录和想了解的事一起告诉我。我会自己找线索、核对进展，有疑问再来问你。</p>
+        <form id="mission">
+          <textarea id="instruction" required rows="4" maxlength="4000" aria-label="告诉主脑要探索哪些目录" placeholder="去看看 D:\工作\项目甲 和 D:\工作\项目乙，了解我最近在推进什么，哪些地方卡住了。"></textarea>
+          <div class="line"><label class="check"><input type="checkbox" id="offline">仅本机摘录</label>
+            <button id="launch" class="primary" disabled>连接主脑…</button></div>
+        </form>
+        <small id="destination"></small>
+        <details><summary>读取范围与使用说明</summary>
+          <p>最多 8 个本机绝对目录，也可以逐行粘贴。含空格的路径请加引号。默认查看近期 30 天、背景文档和 Git 提交标题，可写“近两周”或“不读 Git”。接入过的目录沿用原权限。</p>
+          <p>保留本机索引，不会启动定时任务。模型每轮最多调用 4 次，最多追问 2 次。敏感信息过滤不保证完整，请仅委托允许分享的目录。</p>
+        </details>
       </div>
       <svg viewBox="0 0 350 230" aria-hidden="true" class="art">
         <defs>
@@ -42,14 +52,14 @@
         </g>
       </svg>
     </div>
-    <div id="journey" class="steps">
-      <article><small>01　收集</small><h3>只读指定的目录</h3><p>先预览文件范围。确认后，文档和可选的 Git 提交摘要会保存在本机。</p></article>
-      <article><small>02　理解</small><h3>从材料中提出判断</h3><p>挑选有价值的片段。你可以自己做笔记，或预览后交给模型分析。</p></article>
-      <article><small>03　校准</small><h3>由你确认和修正</h3><p>每条推断都能回看依据。你决定哪些需要记住，哪些可以带入下次工作。</p></article>
-    </div>
+    <div id="investigations"></div>
+    <div class="line"><h2>个人档案</h2><button class="link" data-note>补充一条自述</button></div>
+    <p id="intro"></p>
     <div id="brief"></div>
-    <div class="line"><h2>还有什么需要了解</h2><small>回答保存在本机</small></div>
-    <div id="questions"></div>
+    <details><summary>手动整理与自述</summary>
+      <div class="line"><button data-add>添加工作目录</button><small>也可以从下列问题开始，答案保存在本机。</small></div>
+      <div id="questions"></div>
+    </details>
   </section>
   <section id="files" hidden>
     <div class="line"><h1>工作材料</h1><button data-add class="primary">＋ 添加工作目录</button></div>
@@ -76,7 +86,7 @@
     <p>推断只供核对。已确认的认知可以在分析材料或交办目标时按需附带。</p>
     <div class="row" id="status"></div><div id="records"></div>
   </section>
-  <footer>本机个人工作区　·　添加目录不会启动任务，也不会自动调用模型。</footer>
+  <footer>本机个人工作区　·　自主探索只读资料，不派发研发任务。</footer>
 </main>
 <dialog id="modal" aria-labelledby="title">
   <div class="line"><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></div>

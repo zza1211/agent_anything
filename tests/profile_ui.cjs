@@ -16,7 +16,14 @@ from pathlib import Path
 from director.__main__ import create
 import director.profile as profile
 os.environ.update(PROFILE_BASE_URL='http://127.0.0.1:1/v1',PROFILE_MODEL='ui-fixture',PROFILE_LOCAL_ONLY='0')
-def fake(payload,*args):
+def fake(payload,*args,**kwargs):
+    request=json.loads(payload)
+    if 'dialogue' in request:
+        ref=request['excerpts'][0]['id']
+        if not request['dialogue']:
+            return json.dumps(dict(action='report',cards=[],ask=dict(question='你负责复核吗？',refs=[ref])))
+        assert request['dialogue'][0]['answer']=='我负责设计'
+        return json.dumps(dict(action='report',cards=[dict(kind='关键判断',body='本人负责设计',refs=[ref])]))
     d=json.loads(payload)['excerpts'][0]
     return json.dumps(dict(cards=[dict(kind='工作方向',body='在验证方案',refs=[d['id']])]))
 profile.call_model=fake
@@ -80,6 +87,17 @@ with create(Path(sys.argv[1]),0,True) as http:
     await until(()=>!$('#sources .box'));
     assert.ok(!$('#records').textContent.includes('改为对照实验'));
     assert.ok($('#records').textContent.includes('本人负责'));
+    await until(()=>!$('#launch').disabled);
+    $('#instruction').value='去看看 "'+root+'"，最近在推进什么？不读 Git。';
+    $('#launch').click();
+    await until(()=>$('#investigations textarea'));
+    assert.ok($('#investigations').textContent.includes('你负责复核吗'));
+    $('#investigations textarea').value='我负责设计';
+    click('回复并继续');
+    await until(()=>$('#investigations').textContent.includes('本人负责设计'));
+    await until(()=>$('#records').textContent.includes('本人负责设计'));
+    assert.ok($('#investigations').textContent.includes('2 次模型调用'));
+    console.log('PASS one-message inquiry, clarification and grounded report');
     console.log('PASS onboarding UI with isolated local server');
   }finally{
     if(win)win.close();

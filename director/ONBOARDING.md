@@ -1,6 +1,14 @@
 # 从工作材料建立个人认知
 
-第一次使用时，可以只回答「我负责什么，哪些是团队在做」这一题。主脑会把你的自述存到个人档案。也可以选定几个项目目录，先看近期变化和共同线索，再结合材料澄清自己的取舍。这个过程不会创建工单、启动实验或给成员派活。
+在「了解我」输入一句话即可委托主脑。这次探索不会创建工单、启动实验或给成员派活。
+
+> 去看看 D:\工作\研究 和 D:\工作\评估，了解我近两周做了什么，特别留意实验卡在哪里，有不清楚的再问我。
+
+1. 给出 1 到 8 个本机绝对路径，支持逐行粘贴，路径含空格时请加引号。默认最近 30 天、较早的背景文档和 Git 提交标题，可以写「不读 Git」。中文解析支持有限的时间、路径与范围表达。只列出明确同意查阅的目录。文件排除请先通过「工作材料」配置，不要仅靠自然语言描述排除范围。
+2. 核对输入框下的模型地址。**点击「交给主脑探索」即允许本轮自动选取和发送片段**，包括用编号代替路径后的委托内容、节选正文、类型、日期和本轮对话。路径会替换为编号，自动过滤无法保证去掉正文里的隐私和凭证。需要逐条审核材料时使用「工作材料」。仅本机摘录只选取代表性原文，无模型分析或追问。
+3. 主脑在指定目录间轮流取样，依据内容决定查关键词、读上下文或直接汇报。搜索新增较少时可补读邻近段落，并在本次许可的目录间交叉核对。每次最多纳入 24 个片段。初次探索和每次答复后各最多 4 次模型调用。只读工具不能打开其他路径或运行命令。支持普通非流式 Chat Completions，默认 DeepSeek 使用[结构化 JSON 输出](https://api-docs.deepseek.com/guides/json_mode/)。
+4. 等待补充时会展示初步判断和一个具体问题，最多两轮追问。直接回复即可继续，也可按已有证据收尾。最终推断自动进入待核对档案，可以以后再确认。问答保存在本次探索中，回答不会自动成为跨项目原则。依据编号经过程序核对，判断仍可能出错。
+5. 实时进度和最近 12 次探索可在本机工作台查看。关闭页面不会停止服务。停止探索后不再启动下一步，已发出的请求无法撤回。服务重启不会自动重发中断的请求，已在等回复的问题可以继续。原文更新导致依据失效时需重新委托。移除来源会删除相关探索记录。新目录保留本机索引，默认不启用定时更新。已接入目录沿用其排除项、索引时段和 Git 权限，委托不会自动扩大权限。
 
 ## 启动
 
@@ -24,10 +32,10 @@ python -B -X utf8 -m director ../agent-data --profile-only
 ```
 
 - 网关须支持非流式 OpenAI 兼容 Chat Completions，地址自动追加 `/chat/completions`。使用自定义地址时不会读取 DeepSeek 凭证。只配置模型名或密钥会报缺少地址。
-- 未配置专用网关且未禁用分析时，点击确认发送将使用[外部 DeepSeek](https://api-docs.deepseek.com/) 的 `deepseek-flash`。此时才会查找 `DEEPSEEK_API_KEY`，没有时尝试当前 OpenCode 登录中的 DeepSeek 密钥。预览会显示模型、地址、固定指令和材料。服务不跟随重定向。
+- 未配置专用网关且未禁用分析时，自主探索及手动分析默认使用[外部 DeepSeek](https://api-docs.deepseek.com/) 的 `deepseek-flash`。请求时查找 `DEEPSEEK_API_KEY`，没有时尝试当前 OpenCode 登录中的 DeepSeek 密钥。服务不跟随重定向。
 - `PROFILE_LOCAL_ONLY=1` 只禁止档案分析调用模型。目标工作台的主脑与各 Worker 仍使用各自的模型配置，交办目标可能调用外部服务。只需本机整理时请同时使用 `--profile-only`。
 
-## 从材料到判断
+## 可选的手动整理
 
 1. **预览范围**。输入本机项目绝对路径，指定天数、排除项及是否读取 Git。预览只列文件元数据。检查候选清单后再确认，目录授权覆盖后续符合条件的文件。每小时更新需单独勾选，随时可停用。修改范围时请先考虑移除目录的影响。
 2. **看近期变化**。时间线按修改时间和提交时间排序，不能证明作者或决策日期。每个项目抽取有代表性的片段，优先项目说明、进展文档、决策和实验信号。跨目录相同标签或词语是待核实线索。可以按文件名、内容和项目搜索，最多取前 8 个空格分隔的词，要求全部匹配，显示前 30 条。
@@ -50,6 +58,10 @@ python -B -X utf8 -m director ../agent-data --profile-only
 
 | 操作 | 输入与结果 |
 | --- | --- |
+| GET /api/profile/explorations | 本机返回 target（地址和模型名数组）与 runs，含阅读范围、实际搜索动作、依据、结论与追问 |
+| explore | 传 message、唯一 request_id、target 和 send=true，返回异步探索 id。纯本机可传 local=true 代替 target 和 send |
+| respond | 传 id、turn（当前 dialogue 长度）、answer、target、send=true。仅按现有证据收尾时传 id、turn 和 skip=true |
+| stop | 传 id 停止探索 |
 | preview → add | 传 path、label、days、exclude、git、automatic，得到候选清单和 10 分钟有效的 key。向 add 传 key 后异步读取 |
 | refresh / auto / remove | 按目录 id 更新、设置自动更新 enabled 或移除 |
 | search / evidence | 传 query 和可选目录 id 检索，或传 refs 整数数组获取片段 |
@@ -61,4 +73,4 @@ python -B -X utf8 -m director ../agent-data --profile-only
 
 ## 与开源项目的关系
 
-目录分组与本地检索参考 [QMD](https://github.com/tobi/qmd)，本人自述与工作经验分开参考 [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/tools/memory_tool.py)，从证据推导用户认知参考 [Honcho](https://github.com/plastic-labs/honcho)。这里采用本机 SQLite 和显式材料选择，未安装上述三个项目，也没有使用向量召回。直接复用的组件包括 Git、可选的 [pypdf](https://github.com/py-pdf/pypdf)，以及已有目标工作台的 Paperclip 和 OpenCode。
+目录分组与本地检索参考 [QMD](https://github.com/tobi/qmd)，本人自述与工作经验分开参考 [Hermes Agent](https://github.com/NousResearch/hermes-agent/blob/main/tools/memory_tool.py)，从证据推导用户认知参考 [Honcho](https://github.com/plastic-labs/honcho)。本机探索使用 SQLite 和受限只读工具，未安装上述三个项目，也没有使用向量召回。直接复用的组件包括 Git、可选的 [pypdf](https://github.com/py-pdf/pypdf)，以及已有目标工作台的 Paperclip 和 OpenCode。

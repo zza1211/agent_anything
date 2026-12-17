@@ -41,6 +41,23 @@ button.danger{color:#a44231}
 .eyebrow,article small{font-weight:650;color:var(--green);letter-spacing:.06em;font-size:13px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#269477;margin-right:9px}
 .art{width:36%;max-width:350px}
+.commission{flex:1;min-width:0}
+.commission h1{font-size:clamp(25px,2.6vw,36px)}
+.commission p{margin:6px 0 14px;font-size:15px}
+.commission details{margin-bottom:0}
+#mission{padding:15px;background:white;border-radius:15px;border:1px solid #bfd8cc;box-shadow:0 6px 18px #20544708}
+#mission:focus-within{border-color:var(--green)}
+#instruction{width:100%;padding:3px 5px;resize:vertical;border:0;font-size:16px;outline:0;line-height:1.7}
+#mission .line{margin:6px 0 0;gap:5px}
+#mission label{margin:5px;color:var(--muted)}
+#destination{display:block;margin-top:12px}
+.report .line{margin:8px 0}
+.report textarea{width:100%;margin:10px 0}
+.report .question{background:#edf6f0;border-radius:12px;padding:15px;margin:15px 0}
+.report .entry{padding:14px 0}
+.report .entry button{margin-left:12px}
+.report .tag{display:inline-block;margin-right:10px}
+.report .progress{height:5px;width:100%;accent-color:var(--green)}
 .steps,.split{display:grid;gap:20px;grid-template-columns:repeat(3,1fr);margin-top:22px}
 article,aside,.box,.snippet,#questions,dialog{border:1px solid var(--border);border-radius:15px;background:var(--paper);padding:22px}
 article h3{margin-top:8px}

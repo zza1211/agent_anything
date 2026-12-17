@@ -10,10 +10,12 @@ from urllib.parse import urlsplit
 
 from .board import Board
 from .profile import Profile
+from .explorations import Explorations
 from .state import require
 
 WEB = Path(__file__).parent/'web'
 STATIC = {'/':('welcome.html','text/html'),'/work':('index.html','text/html'),
+          '/explore.js':('explore.js','text/javascript'),
           '/welcome.css':('welcome.css','text/css'),'/welcome.js':('welcome.js','text/javascript'),
           '/index.html':('index.html','text/html'),
           '/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
@@ -23,6 +25,7 @@ class Workspace:
     def __init__(self, board,home=None):
         self.board = board
         self.profile = Profile(home or board.j.home)
+        self.explorations = Explorations(self.profile.lib)
         self._lock = threading.Lock()
         self._cached = None
         self._until = 0
@@ -39,6 +42,12 @@ class Workspace:
         require(isinstance(data,dict),'请求应为 JSON 对象')
         if path.startswith('/api/profile/'):
             try:
+                if path=='/api/profile/explore':
+                    return self.explorations.start(data)
+                if path=='/api/profile/respond':
+                    return self.explorations.respond(data)
+                if path=='/api/profile/stop':
+                    return self.explorations.stop(data)
                 return self.profile.post(path.split('/',3)[3],data)
             except OSError:
                 raise ValueError('无法访问本地目录或数据库，请核对路径与权限') from None
@@ -83,6 +92,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             app = self.server.app
             if self.command=='GET':
+                if path=='/api/profile/explorations':
+                    return self.send(200,app.explorations.state())
                 if path=='/api/profile':
                     return self.send(200,dict(app.profile.overview(),work=bool(app.board)))
                 if path=='/api/profile/sources':

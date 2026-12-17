@@ -139,17 +139,18 @@ class Library:
             require(db.execute('DELETE FROM sources WHERE id=?',(sid,)).rowcount,'不存在该目录')
             self.jobs.pop(sid,None)
 
-    def start(self,sid,background=True):
+    def start(self,sid,background=True,*,cancel=None,skip_git=False):
         with self.lock, self.db() as db:
             require(sid not in self.jobs,'此目录正在更新')
             row = db.execute('SELECT * FROM sources WHERE id=?',(number(sid),)).fetchone()
             require(row,'目录不存在')
             progress = dict(done=0,total=0)
             self.jobs[sid] = progress
+        source = dict(row,cancel=cancel,skip_git=skip_git)
         if background:
-            threading.Thread(target=self._run,args=(dict(row),progress),daemon=True).start()
+            threading.Thread(target=self._run,args=(source,progress),daemon=True).start()
         else:
-            self._run(dict(row),progress)
+            self._run(source,progress)
 
     def _run(self,source,job):
         sid = source['id']
@@ -168,6 +169,8 @@ class Library:
     def _scan(self,s,job):
         root = ix.validate_root(s['root'],self.home)
         sid = s['id']
+        def stopped():
+            return self.jobs.get(sid) is not job or (s.get('cancel') and s['cancel'].is_set())
         require(ix.identity(root)==s['identity'],'目录已替换')
         items,counts = ix.inventory(root,s['days'],json.loads(s['excludes']))
         job['total'] = len(items)
@@ -187,7 +190,7 @@ class Library:
             size += length
             planned[name] = (stamp,sha,kind,chunks,length)
         for i,(rel,stamp,_) in enumerate(items):
-            if self.jobs.get(sid) is not job:
+            if stopped():
                 return
             try:
                 sha,raw = ix.read(root,rel)
@@ -200,7 +203,11 @@ class Library:
                 message = str(exc) if type(exc) is ValueError and len(str(exc))<=90 else '文件读取失败'
                 counts[message] += 1
             job['done'] = i+1
-        if s['use_git'] and self.jobs.get(sid) is job:
+        if s.get('skip_git'):
+            for name,item in old.items():
+                if item['kind']=='git':
+                    include(name,item['stamp'],item['sha'],'git',None)
+        elif s['use_git'] and not stopped():
             from .recent_git import recent_commits
             commits,warning = recent_commits(root,s['days'])
             if warning:
@@ -213,7 +220,7 @@ class Library:
                 include(name,c['at'],c['sha'],'git',None if name in old else [(c['sha'][:12],c['subject'])])
         require(ix.identity(root)==s['identity'],'目录已更换')
         with self.lock,self.db(True) as db:
-            if self.jobs.get(sid) is not job:
+            if stopped():
                 return
             removed = old.keys()-planned.keys()
             changed = {n for n in old.keys()&planned.keys() if planned[n][3] is not None}
