@@ -1,5 +1,7 @@
 # Agent Anything · 主脑工作台
 
+**[先让主脑了解你](./director/ONBOARDING.md)**　可单独运行 `python -B -X utf8 -m director ../agent-data --profile-only`，打开[了解我](http://127.0.0.1:8791/)。准备 Python 3.11+ 即可从本人自述或指定目录开始，本机检索无需模型。需要分析时先核对发送内容。接入内网前请配置专用的 `PROFILE_BASE_URL` 和 `PROFILE_MODEL`，或设置 `PROFILE_LOCAL_ONLY=1` 禁用认知分析的模型请求。
+
 **[个人主脑与研发团队](./director/README.md)** 是另一个可选入口，复用 Paperclip 管理目标、委派和唤醒，OpenCode 负责按角色调用模型。支持独立核验、接续目标、个人原则、合成检索实验和结果回看。需要已有的 Paperclip 与 OpenCode 环境。下文的轻量服务仍可单独使用。
 
 单用户内网试用版。主脑负责分工和汇总，每个 Worker 可以使用不同的内网模型和网关。一个 Python 进程提供 Web 界面和 JSON API，SQLite 保存项目对话、执行明细、已确认偏好、工作经验与每日简报。基础模式只需要 Python 标准库。需要读取或编辑项目文件时，可以为指定 Worker 启用 [OpenCode](#接入-opencode)。

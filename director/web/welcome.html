@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>了解我 · 主脑工作台</title>
+  <link rel="stylesheet" href="/welcome.css">
+  <script defer src="/welcome.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <a class="brand" href="#home"><i>✦</i> 主脑工作台</a>
+  <nav aria-label="工作台">
+    <a href="#home">了解我</a><a href="#files">工作材料</a><a href="#cards">认知档案 <b id="badge"></b></a>
+  </nav>
+  <a id="work" hidden href="/work">目标工作台 ↗</a>
+</div></header>
+<main class="wrap">
+  <div id="message" role="status"></div>
+  <section id="home">
+    <div class="hero">
+      <div>
+        <div class="eyebrow"><span class="dot"></span>个人主脑　/　建立认知</div>
+        <h1 id="headline">从你最近的工作开始</h1>
+        <p id="intro">选一个项目目录，让我看看最近有哪些进展。<br>你也可以先聊聊自己的职责、目标和做决定的方式。</p>
+        <div class="row"><button class="primary" data-add>＋ 添加工作目录</button><button data-note>先聊聊我</button></div>
+      </div>
+      <svg viewBox="0 0 350 230" aria-hidden="true" class="art">
+        <defs>
+          <pattern id="grid" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="7" cy="7" r="1" fill="#98b8ae"/></pattern>
+          <linearGradient id="leaf" x2="0" y2="1"><stop stop-color="#409884"/><stop offset="1" stop-color="#136c5e"/></linearGradient>
+        </defs>
+        <rect width="350" height="230" fill="url(#grid)" opacity=".55"/>
+        <g fill="none" stroke="#82aca0" stroke-dasharray="4 4"><path d="M42 156V42H212M193 199H306V81"/><circle cx="168" cy="117" r="103"/></g>
+        <g stroke="#215c50" stroke-width="1.5" stroke-linejoin="round">
+          <path fill="#9fcdbc" d="M74 65L137 55L160 70L254 55L262 176L91 202Z"/>
+          <g transform="rotate(-12 160 110)"><rect x="118" y="31" width="112" height="143" rx="6" fill="#fffcf4"/><path d="M137 53H182M137 67H210M137 80H210M137 93H198" stroke="#94aca1" stroke-width="3"/></g>
+          <path d="M90 201L87 113L164 101L184 82L275 67L262 176Z" fill="url(#leaf)"/>
+          <path d="M105 127L151 120" stroke="#d3eddf" stroke-width="4"/>
+          <circle cx="265" cy="153" r="39" fill="#fff7da"/><path d="M265 129Q267 150 289 153Q267 156 265 177Q263 156 241 153Q263 150 265 129" fill="#e8aa42"/>
+          <circle cx="42" cy="42" r="5" fill="#ffce72"/><circle cx="306" cy="81" r="5" fill="#8eb7ac"/>
+        </g>
+      </svg>
+    </div>
+    <div id="journey" class="steps">
+      <article><small>01　收集</small><h3>只读指定的目录</h3><p>先预览文件范围。确认后，文档和可选的 Git 提交摘要会保存在本机。</p></article>
+      <article><small>02　理解</small><h3>从材料中提出判断</h3><p>挑选有价值的片段。你可以自己做笔记，或预览后交给模型分析。</p></article>
+      <article><small>03　校准</small><h3>由你确认和修正</h3><p>每条推断都能回看依据。你决定哪些需要记住，哪些可以带入下次工作。</p></article>
+    </div>
+    <div id="brief"></div>
+    <div class="line"><h2>还有什么需要了解</h2><small>回答保存在本机</small></div>
+    <div id="questions"></div>
+  </section>
+  <section id="files" hidden>
+    <div class="line"><h1>工作材料</h1><button data-add class="primary">＋ 添加工作目录</button></div>
+    <div id="sources"></div>
+    <div class="line"><h2>查找依据</h2><button id="picks">选择各目录重点</button></div>
+    <form id="search" class="row">
+      <select id="filter" aria-label="资料目录"></select><input id="term" aria-label="搜索" placeholder="搜索文件名或正文，空格分隔多个关键词" maxlength="180"><button>搜索</button>
+    </form>
+    <div class="split">
+      <div><p id="resultLabel"></p><div id="results"></div></div>
+      <aside>
+        <div class="line"><h3 id="count">已选 0 条</h3><button class="link" id="clear">清空</button></div>
+        <div id="selection"></div>
+        <label>想让主脑了解什么<textarea id="question" maxlength="500" rows="4"></textarea></label>
+        <details><summary>附带已确认的认知（可选）</summary><div id="context"></div></details>
+        <button id="prepare" class="primary">预览模型将收到的内容</button>
+        <button id="annotate">用所选依据写一条认知</button>
+        <small>仅预览不会调用模型。最多 24 个片段。</small>
+      </aside>
+    </div>
+  </section>
+  <section id="cards" hidden>
+    <div class="line"><h1>认知档案</h1><button data-note class="primary">＋ 补充认知</button></div>
+    <p>推断只供核对。已确认的认知可以在分析材料或交办目标时按需附带。</p>
+    <div class="row" id="status"></div><div id="records"></div>
+  </section>
+  <footer>本机个人工作区　·　添加目录不会启动任务，也不会自动调用模型。</footer>
+</main>
+<dialog id="modal" aria-labelledby="title">
+  <div class="line"><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></div>
+  <div id="panel"></div><p id="error" role="alert"></p>
+</dialog>
+<template id="sourceForm">
+  <form>
+    <label>工作目录的绝对路径<input required name="path" maxlength="1024" placeholder="例如 D:\work\项目名" autocomplete="off"></label>
+    <div class="row"><label>项目名（选填）<input name="label" maxlength="60" placeholder="默认同目录名"></label>
+      <label>最近多少天<input type="number" required name="days" min="1" max="366" value="30"></label></div>
+    <label>排除的目录或文件（每行一项）<textarea name="exclude" rows="2" placeholder="例如 财务 或 *.csv"></textarea></label>
+    <label class="check"><input name="git" type="checkbox">包括当前 Git 历史的近期提交标题</label>
+    <label class="check"><input name="automatic" type="checkbox">服务运行期间，每小时重新检查这个目录</label>
+    <p>保留较早的 README、路线图等背景文件。跳过隐藏项、链接、依赖和可疑凭证，不自动套用 .gitignore。敏感资料请主动排除。</p>
+    <button class="primary">预览范围</button>
+  </form>
+</template>
+</body>
+</html>

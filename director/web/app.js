@@ -2121,6 +2121,23 @@
     if (state.goalSubmitting) return;
     const config = options || {};
     dom.goalForm.reset();
+    const memory = byId('goal-memory');
+    memory.textContent = '正在读取…';
+    const marker = memory.firstChild;
+    requestJson('/api/profile/confirmed').then(function (data) {
+      if (memory.firstChild !== marker) return;
+      memory.textContent = data.cards.length ? '' : '尚未确认任何认知。';
+      data.cards.forEach(function (card) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = JSON.stringify({id:card.id,revision:card.revision});
+        label.append(input,' '+card.kind+' · '+card.body);
+        memory.append(label,document.createElement('br'));
+      });
+    }).catch(function () {
+      if (memory.firstChild === marker) memory.textContent = '无法读取认知，可不附带继续。';
+    });
     const fillExample = Boolean(config.fillExample);
     dom.goalText.value = fillExample ? EXAMPLE_GOAL : '';
     setGoalMode(fillExample ? 'research' : 'study');
@@ -2232,6 +2249,8 @@
     }
 
     const basePayload = { goal: goalText, mode: mode };
+    const selected = Array.from(document.querySelectorAll('#goal-memory input:checked'), c => JSON.parse(c.value));
+    if (selected.length) basePayload.memory = selected;
     if (previous) basePayload.previous = previous;
     const payloadKey = JSON.stringify(basePayload);
     if (!state.goalAttempt || state.goalAttempt.key !== payloadKey) {

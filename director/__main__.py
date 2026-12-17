@@ -9,21 +9,26 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .board import Board
+from .profile import Profile
 from .state import require
 
 WEB = Path(__file__).parent/'web'
-STATIC = {'/':('index.html','text/html'),'/index.html':('index.html','text/html'),
+STATIC = {'/':('welcome.html','text/html'),'/work':('index.html','text/html'),
+          '/welcome.css':('welcome.css','text/css'),'/welcome.js':('welcome.js','text/javascript'),
+          '/index.html':('index.html','text/html'),
           '/app.js':('app.js','text/javascript'),'/style.css':('style.css','text/css')}
 
 
 class Workspace:
-    def __init__(self, board):
+    def __init__(self, board,home=None):
         self.board = board
+        self.profile = Profile(home or board.j.home)
         self._lock = threading.Lock()
         self._cached = None
         self._until = 0
 
     def state(self):
+        require(self.board,'当前仅开启认知档案')
         with self._lock:
             if self._cached is None or self._until < time.monotonic():
                 self._cached = self.board.state()
@@ -32,6 +37,12 @@ class Workspace:
 
     def post(self,path,data):
         require(isinstance(data,dict),'请求应为 JSON 对象')
+        if path.startswith('/api/profile/'):
+            try:
+                return self.profile.post(path.split('/',3)[3],data)
+            except OSError:
+                raise ValueError('无法访问本地目录或数据库，请核对路径与权限') from None
+        require(self.board,'当前仅开启认知档案')
         if path=='/api/goals':
             result = self.board.submit(data)
         elif path=='/api/rules':
@@ -72,6 +83,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             app = self.server.app
             if self.command=='GET':
+                if path=='/api/profile':
+                    return self.send(200,dict(app.profile.overview(),work=bool(app.board)))
+                if path=='/api/profile/sources':
+                    return self.send(200,dict(sources=app.profile.lib.sources()))
+                if path=='/api/profile/confirmed':
+                    return self.send(200,dict(cards=[{k:r[k] for k in ('id','kind','body','revision')}
+                        for r in app.profile.lib.cards('confirmed')]))
                 if path in STATIC:
                     file,mime = STATIC[path]
                     return self.send(200,(WEB/file).read_bytes(),mime)
@@ -99,8 +117,8 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-def create(home,port):
-    app = Workspace(Board(home))
+def create(home,port,profile_only=False):
+    app = Workspace(None if profile_only else Board(home),home)
     server = ThreadingHTTPServer(('127.0.0.1',port),Handler)
     server.app = app
     return server
@@ -110,7 +128,20 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('home',type=Path)
     parser.add_argument('--port',type=int,default=8791)
+    parser.add_argument('--profile-only',action='store_true',help='仅启用本地认知档案，无需 Paperclip')
     args = parser.parse_args()
-    with create(args.home,args.port) as http:
+    with create(args.home,args.port,args.profile_only) as http:
+        stop = threading.Event()
+        def monitor():
+            while not stop.is_set():
+                try:
+                    http.app.profile.lib.tick()
+                except Exception as e:
+                    print('profile refresh',type(e).__name__,file=sys.stderr)
+                stop.wait(60)
+        threading.Thread(target=monitor,daemon=True).start()
         print('http://127.0.0.1:'+str(http.server_port),flush=True)
-        http.serve_forever()
+        try:
+            http.serve_forever()
+        finally:
+            stop.set()

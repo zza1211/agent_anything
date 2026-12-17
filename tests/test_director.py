@@ -68,6 +68,34 @@ class Director(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.task('1').call('lead',dict(plan='测试计划是否有效',used=[rid],impact='引用了过期指令'))
 
+    def test_owner_context_is_opt_in_versioned_and_chief_only(self):
+        from director.knowledge import Library
+        self.cfg['researcher']='r'
+        self.bind()
+        library = Library(self.home)
+        card = library.save(dict(kind='工作方法',body='先独立估算成本'))
+        library.save(dict(kind='个人偏好',body='没有选择的偏好'))
+        pending = library.save(dict(kind='工作方向',body='未经确认'),status='pending')
+        with self.assertRaises(ValueError):
+            self.board.submit(dict(self.req,memory=[dict(id=pending,revision=1)]))
+        self.assertFalse(self.mock.issues)
+        payload = dict(self.req,memory=[dict(id=card,revision=1)])
+        self.board.submit(payload)
+        self.board.submit(payload)
+        self.assertNotIn('先独立估算成本',str(self.mock.issues))
+        with self.assertRaises(ValueError):
+            self.board.submit(self.req)
+        lead = self.task('1')
+        ctx = lead.call('task',{})['director']['ownerContext']
+        self.assertEqual([row['body'] for row in ctx],['先独立估算成本'])
+        lead.call('lead',dict(plan='先研究再由独立核验员复验',used=[],impact='本项目尚无相关原则'))
+        lead.call('delegate',dict(title='外部核验',description='核验候选方案'))
+        self.assertNotIn('ownerContext',self.task('2').call('task',{})['director'])
+        library.edit(dict(id=card,revision=1,action='confirm',body='先独立估算时间'))
+        self.assertNotIn('ownerContext',lead.call('task',{})['director'])
+        self.board.submit(dict(self.req,request_id='another-id'))
+        self.assertNotIn('ownerContext',self.task('3').call('task',{})['director'])
+
     def test_three_agents_and_real_measurement(self):
         self.cfg['researcher']='r'
         self.bind()

@@ -6,6 +6,7 @@ import urllib.request
 from urllib.error import HTTPError, URLError
 
 from .agent import LEAD
+from .profile import bind_context,has_context,selected_cards,Library
 from .state import Journal, now, public_input, require, text
 from brain.preferences import preference
 
@@ -98,6 +99,10 @@ class Board:
         goal = public_input(text(data,'goal',1800,5))
         mode = data.get('mode')
         require(mode in ('study','research'),'请选择工作类型')
+        memory = data.get('memory',[])
+        if memory!=[]:
+            with Library(self.j.home).db() as db:
+                selected_cards(db,memory)
         previous = data.get('previous') or ''
         prior, label = '', ''
         if previous:
@@ -108,7 +113,9 @@ class Board:
             label = p['identifier']
             carry = set(p['used']) <= {r['id'] for r in self.j.rules(mode)}
             prior = '\n前一轮 '+label+' 的材料，仅作参考。不得沿用旧授权或旧偏好。\n'+p['goal'][:450]
-            if carry:
+            if has_context(self.j,previous):
+                prior += '\n上轮附带了个人认知，不自动接续答复。'
+            elif carry:
                 prior += '\n'+self.answer(item)[:1200]
             else:
                 prior += '\n前次决策使用了已撤销或不适用的原则，请重新判断。'
@@ -118,12 +125,14 @@ class Board:
             if saved:
                 require((saved['goal'],saved['mode'],saved['previous'])==(goal,mode,label),'请求编号已用于其他目标')
                 issue = self.request('/issues/'+saved['id'])
+                bind_context(self.j,issue['id'],memory,retry=True)
             else:
                 label_mode = '条款检索合成实验，执行 pilot_trial 后由核验员 pilot_verify' if mode=='research' else '技术研判，仅基于提交的材料，禁止虚构调查或实测'
                 body = LEAD+'\n模式：'+label_mode+'\n目标：'+goal+prior
                 issue = self.request(self.base+'/issues',dict(title=' '.join(goal.split())[:85],
                     projectId=self.cfg['project'],description=body,status='backlog',
                     idempotencyKey='director-'+key))
+                bind_context(self.j,issue['id'],memory)
                 with self.j.db(True) as db:
                     db.execute('INSERT INTO goals(id,identifier,request_id,goal,mode,previous,created_at) VALUES(?,?,?,?,?,?,?)',
                                (issue['id'],issue['identifier'],key,goal,mode,label,now()))

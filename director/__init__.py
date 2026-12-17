@@ -1,1 +1,1 @@
-"""A personal R&D lead for Paperclip. No separate task queue or model client."""
+"""Local personal knowledge and an optional Paperclip R&D team."""

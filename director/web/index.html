@@ -29,6 +29,7 @@
         </a>
 
         <nav class="primary-nav" aria-label="主要视图">
+          <a class="nav-tab" href="/">了解我</a>
           <button class="nav-tab is-active" id="nav-workspace" type="button" aria-current="page">目标工作台</button>
           <button class="nav-tab" id="nav-principles" type="button">
             <span>纠偏与原则</span>
@@ -241,6 +242,11 @@
             </div>
           </div>
 
+          <details class="form-privacy">
+            <summary>附带已确认的个人认知（可选，最多 8 条）</summary>
+            <p>勾选的正文会交给本目标的主脑模型，可能留在外部服务和任务记录中。请只勾选可分享的内容。不会附带原始文件。</p>
+            <div id="goal-memory"></div>
+          </details>
           <div class="form-alert" id="goal-error" role="alert" hidden></div>
 
           <fieldset class="mode-fieldset">
