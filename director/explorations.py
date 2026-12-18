@@ -6,7 +6,7 @@ import re
 import threading
 import time
 
-from . import indexer, profile
+from . import indexer, profile, chief, chief_runtime, chief_memory
 from .explore_request import parse_request
 from .explore_tools import Explorer
 from .investigator import investigate, clean
@@ -60,12 +60,19 @@ def store(db,run,status):
                (encode(run),status,time.time(),run['id']))
 
 
+def evidence(lib,run,db):
+    # Library.evidence limits user selections to 24. A whole investigation can span many pages.
+    ids = run['refs']
+    return [d for i in range(0,len(ids),24) for d in lib.evidence(ids[i:i+24],db)]
+
+
 class Explorations:
-    def __init__(self,lib):
+    def __init__(self,lib,*,runtime=chief_runtime.SDK):
         self.lib = lib
+        self.runtime = runtime
         self.events = {}
         with lib.db(True) as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA+chief_memory.SCHEMA)
             # Never replay chargeable calls after process death.
             db.execute("UPDATE investigations SET status='interrupted' WHERE status='running'")
 
@@ -76,10 +83,10 @@ class Explorations:
             for row in rows:
                 run = get_run(db,row['id'])
                 if run['status']=='stale':
-                    run.update(findings=[],ask=None,progress='材料已变化，请重新探索。')
+                    run.update(findings=[],ask=None,progress='材料或本人补充已变化，请重新探索。')
                 if run['status']=='interrupted':
                     run['progress']='上次服务中断，没有自动重发。'
-                if run.get('saved'):
+                if run.get('saved') and run['status']=='done':
                     # Card corrections and revocations must also apply to the report.
                     current = []
                     for cid in run['saved']:
@@ -90,7 +97,8 @@ class Explorations:
                             current.append(dict(card,refs=refs))
                     run['findings']=current
                 runs.append(run)
-        return dict(runs=runs,**route())
+            memories = chief_memory.entries(db)
+        return dict(runs=runs,memories=memories,**route(),**chief_runtime.status())
 
     def _authorize(self,db,req):
         sources,labels,warnings = [],[],[]
@@ -130,6 +138,9 @@ class Explorations:
         local = data.get('local') is True or bool(LOCAL_REQUEST.search(message))
         if not local:
             require_route(data,data.get('target'))
+            if self.runtime==chief_runtime.SDK:
+                chief_runtime.check_install()
+                profile.provider_key()
         digest = hashlib.sha256(encode([message,local,data.get('target')]).encode()).hexdigest()
         with self.lib.lock,self.lib.db(True) as db:
             prev = db.execute('SELECT * FROM investigations WHERE nonce=?',(nonce,)).fetchone()
@@ -143,6 +154,7 @@ class Explorations:
                               VALUES(?,?,'running',?,'{}')""",(nonce,digest,started)).lastrowid
             db.executemany('INSERT INTO investigation_sources VALUES(?,?)',((rid,s) for s in sources))
             run = dict(id=rid,question=req['question'],days=req['days'],since=started-req['days']*86400,
+                       runtime='local' if local else self.runtime,
                        sources=sources,labels=labels,git=req['git'],route=None if local else data['target'],
                        findings=[],saved=[],refs=[],actions=[],calls=0,progress='准备读取工作目录',
                        warnings=warnings,coverage=[],ask=None,dialogue=[])
@@ -159,9 +171,13 @@ class Explorations:
         rid = number(data.get('id'))
         with self.lib.db(True) as db:
             run = get_run(db,rid)
-            require(run['status']=='waiting' and data.get('turn')==len(run['dialogue']),'该问题已处理或依据已变化')
-            docs = self.lib.evidence(run['refs'],db)
+            v2 = run.get('runtime')==chief_runtime.SDK
+            correcting = v2 and run['status']=='done'
+            require((run['status']=='waiting' or correcting) and type(data.get('turn')) is int and
+                    data['turn']==len(run['dialogue']),'该问题已处理或依据已变化')
+            docs = evidence(self.lib,run,db)
             if data.get('skip') is True:
+                require(not correcting,'这次探索已经完成。')
                 run['ask']=None
                 self._publish(db,run,docs)
                 return dict(id=rid)
@@ -170,11 +186,51 @@ class Explorations:
             answer = text(data,'answer',800)
             require(not indexer.SECRET.search(answer),'请移除回答中的疑似凭证')
             require(not LOCAL_REQUEST.search(answer),'没有发送回答。可以选择按现有证据收尾。')
-            run['dialogue'].append(dict(question=run['ask']['question'],answer=clean(answer)))
+            question = '本人主动纠正' if correcting else run['ask']['question']
+            if v2:
+                chief_runtime.check_install()
+                profile.provider_key()
+                require(type(data.get('remember',True)) is bool,'记忆选项无效')
+                require('remember_for' not in data or (data.get('remember') is True and
+                        data['remember_for'] is not None),'跟随项目需要明确同意记住并选择目录。')
+                if data.get('remember',True):
+                    chief_memory.remember(db,run,question,clean(answer),data.get('remember_for'))
+                if correcting:
+                    prior = [db.execute("""SELECT body FROM cards WHERE id=?
+                                           AND status IN ('pending','confirmed')""",(cid,)).fetchone()
+                             for cid in run['saved']]
+                    run['previous_findings'] = [clean(r['body']) for r in prior if r]
+                else:
+                    run['previous_findings'] = [clean(r['body']) for r in run['findings']]
+                chief_memory.retire(db,run)
+            run['dialogue'].append(dict(question=question,answer=clean(answer)))
             run.update(progress='根据你的补充重新核对',ask=None,findings=[])
             store(db,run,'running')
         self._launch(run,False)
         return dict(id=rid)
+
+    def forget(self,data,*,revise=False):
+        nid = number(data.get('id'))
+        result = dict(ok=True)
+        with self.lib.db(True) as db:
+            if revise:
+                body = text(data,'body',800)
+                require(not indexer.SECRET.search(body) and not LOCAL_REQUEST.search(body),
+                        '不能将疑似凭证或要求只在本机处理的内容设为自动带入。')
+                old = db.execute('SELECT * FROM chief_notes WHERE id=?',(nid,)).fetchone()
+                require(old and data.get('target')==json.loads(old['scope'])[-1],
+                        '请核对原补充及模型目标后重试。')
+            ids = chief_memory.forget(db,nid,get_run,store)
+            if revise:
+                result['id'] = db.execute("""INSERT INTO chief_notes(run,scope,labels,question,body,updated)
+                    VALUES(?,?,?,'独立修订',?,?)""",
+                    (old['run'],old['scope'],old['labels'],clean(body),time.time())).lastrowid
+                db.execute("INSERT INTO chief_note_review VALUES(?,'independent')",(result['id'],))
+        for rid in ids:
+            event = self.events.get(rid)
+            if event:
+                event.set()
+        return result
 
     def stop(self,data):
         rid = number(data.get('id'))
@@ -196,7 +252,7 @@ class Explorations:
     def _checkpoint(self,run,message):
         with self.lib.db(True) as db:
             require(get_run(db,run['id'])['status']=='running','本次探索已停止')
-            docs = self.lib.evidence(run['refs'],db)
+            docs = evidence(self.lib,run,db)
             require(all(d['source'] in run['sources'] for d in docs),'证据不在本次委托范围内')
             db.executemany('INSERT OR IGNORE INTO investigation_refs VALUES(?,?)',
                            ((run['id'],d['id']) for d in docs))
@@ -206,7 +262,11 @@ class Explorations:
 
     def _publish(self,db,run,docs):
         if run['route'] and run['findings']:
-            run['saved'] = profile.save_inferences(self.lib,db,run['findings'],docs,run['route'][1],reuse=True)
+            run['saved'] = profile.save_inferences(self.lib,db,run['findings'],docs,run['route'][1],
+                                                   reuse=True,isolated=run.get('runtime')==chief_runtime.SDK)
+            if run.get('runtime')==chief_runtime.SDK:
+                db.executemany('INSERT OR IGNORE INTO origins VALUES(?,?)',
+                               ((cid,sid) for cid in run['saved'] for sid in run['sources']))
             run['findings'] = []
         run['progress'] = '探索完成' if run['route'] else '仅本机整理，未调用模型'
         store(db,run,'done')
@@ -224,11 +284,18 @@ class Explorations:
                         run['warnings'].append(f'目录 {i} 没有可读取的材料，未据此推断。')
                     run['coverage'].append(dict(files=source['total']-report['commits'],
                         commits=report['commits'] if run['git'] else 0,skipped=report['skipped']))
-            tools = Explorer(self.lib,run['sources'])
-            results,ask = investigate(run,tools,self._checkpoint)
+            if run.get('runtime')==chief_runtime.SDK:
+                with self.lib.db(True) as db:
+                    require(get_run(db,run['id'])['status']=='running','已停止')
+                    notes = chief_memory.context(db,run)
+                results,ask = chief.investigate(self.lib,run,self._checkpoint,event,notes)
+            else:
+                tools = Explorer(self.lib,run['sources'])
+                results,ask = investigate(run,tools,self._checkpoint)
             with self.lib.db(True) as db:
                 require(get_run(db,run['id'])['status']=='running','已停止')
-                docs = self.lib.evidence(run['refs'],db)
+                docs = evidence(self.lib,run,db)
+                run.pop('previous_findings',None)
                 run.update(findings=results,ask=ask)
                 if ask:
                     run['progress']='有一处需要你判断'

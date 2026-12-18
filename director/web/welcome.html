@@ -21,18 +21,20 @@
   <section id="home">
     <div class="hero">
       <div class="commission">
-        <div class="eyebrow"><span class="dot"></span>个人主脑　/　自主探索</div>
+        <div class="eyebrow"><span class="dot"></span>个人主脑　/　OpenCode V2</div>
         <h1 id="headline">最近的工作，从哪里看起？</h1>
-        <p>把目录和想了解的事一起告诉我。我会自己找线索、核对进展，有疑问再来问你。</p>
+        <p>把多个目录和想了解的事写在同一句话里，就能一起交给主脑。我会自己找线索、核对进展，有疑问再来问你。</p>
         <form id="mission">
-          <textarea id="instruction" required rows="4" maxlength="4000" aria-label="告诉主脑要探索哪些目录" placeholder="去看看 D:\工作\项目甲 和 D:\工作\项目乙，了解我最近在推进什么，哪些地方卡住了。"></textarea>
+          <textarea id="instruction" required rows="4" maxlength="4000" aria-label="告诉主脑要探索哪些目录" placeholder="看看 D:\工作\项目甲 和 D:\工作\项目乙，了解我最近在推进什么、两边有什么关联；不读 Git。"></textarea>
           <div class="line"><label class="check"><input type="checkbox" id="offline">仅本机摘录</label>
             <button id="launch" class="primary" disabled>连接主脑…</button></div>
         </form>
         <small id="destination"></small>
+        <small id="runtime-note" role="status" hidden></small>
         <details><summary>读取范围与使用说明</summary>
-          <p>最多 8 个本机绝对目录，也可以逐行粘贴。含空格的路径请加引号。默认查看近期 30 天、背景文档和 Git 提交标题，可写“近两周”或“不读 Git”。接入过的目录沿用原权限。</p>
-          <p>保留本机索引，不会启动定时任务。模型每轮最多调用 4 次，最多追问 2 次。敏感信息过滤不保证完整，请仅委托允许分享的目录。</p>
+          <p>一句话可写多个本机绝对目录（最多 8 个），用顿号、逗号或“和”连接，也可以逐行粘贴。含空格的路径请加引号。默认查看近期 30 天、背景文档和 Git 提交标题，可写“近两周”或“不读 Git”。接入过的目录沿用原权限。</p>
+          <p>保留本机索引，不会启动定时任务。主脑会在本轮预算内自行查阅和追问，达到上限后按现有证据收尾。敏感信息过滤不保证完整，请仅委托允许分享的目录。</p>
+          <p>回答后可勾选“在本次目录组合中记住”。这些本人补充仅保存在本机，只在同组目录的后续探索中自动使用；取消勾选则仅本次有效，也可以在下方撤回。</p>
         </details>
       </div>
       <svg viewBox="0 0 350 230" aria-hidden="true" class="art">

@@ -71,7 +71,7 @@ def provider():
     return 'https://api.deepseek.com','deepseek-flash'
 
 
-def call_model(payload,base,name,prompt=PROMPT):
+def provider_key():
     key = os.environ.get('PROFILE_API_KEY','')
     if not os.environ.get('PROFILE_BASE_URL','').strip():
         key = os.environ.get('DEEPSEEK_API_KEY','')
@@ -83,6 +83,11 @@ def call_model(payload,base,name,prompt=PROMPT):
             except (OSError,ValueError,KeyError,TypeError):
                 key = ''
         require(key,'未配置 DeepSeek。可以继续本机整理，或配置专用 PROFILE 模型。')
+    return key
+
+
+def call_model(payload,base,name,prompt=PROMPT):
+    key = provider_key()
     try:
         return model.complete([dict(role='system',content=prompt),dict(role='user',content=payload)],
                               api_key=key,model=name,base_url=base,timeout=100,
@@ -118,14 +123,14 @@ def validate_output(raw,docs):
     return obj['cards']
 
 
-def save_inferences(lib,db,results,docs,name,pairs=(),reuse=False):
+def save_inferences(lib,db,results,docs,name,pairs=(),reuse=False,isolated=False):
     saved = []
     for row in results:
         prior = db.execute("SELECT id,status FROM cards WHERE kind=? AND body=? AND status!='stale'",
                            (row['kind'],row['body'].strip())).fetchall()
         if prior and not reuse:
             continue
-        if reuse:
+        if reuse and not isolated:
             # Don't import the text or citations of a different investigation into this one.
             same = next((r for r in prior if
                          {i[0] for i in db.execute('SELECT evidence FROM basis WHERE card=?',(r['id'],))}

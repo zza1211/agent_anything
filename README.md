@@ -1,6 +1,6 @@
 # Agent Anything · 主脑工作台
 
-**[先让主脑了解你](./director/ONBOARDING.md)**　准备 Python 3.11+，运行 `python -B -X utf8 -m director ../agent-data --profile-only`，打开[了解我](http://127.0.0.1:8791/)。直接告诉主脑要看哪些目录和想弄清什么。主脑会查阅、补查、汇报，必要时在页面追问。点击「交给主脑探索」即授权主脑自动选择并向页面所示模型发送片段。内网请先配置专用的 `PROFILE_BASE_URL` 和 `PROFILE_MODEL`，或设置 `PROFILE_LOCAL_ONLY=1` 禁用认知分析的模型请求。
+**[先让主脑了解你](./director/ONBOARDING.md)**　使用 Python 3.11+ 和 OpenCode V2 SDK。在项目根目录运行 `npm ci --prefix director/runtime --ignore-scripts`，再运行 `python -B -X utf8 -m director ../agent-data --profile-only`，打开[了解我](http://127.0.0.1:8791/)。一句话告诉主脑目录和意图，它会自主查证、追问并记住纠正。默认仅用于相同目录组合，也能指定补充跟随某个项目。默认使用外部 DeepSeek，点击委托将发送选中的材料。内网请先配置 `PROFILE_BASE_URL`、`PROFILE_MODEL` 和可选的 `PROFILE_API_KEY`。仅本机摘录可设 `PROFILE_LOCAL_ONLY=1`，无需安装 SDK。
 
 **[个人主脑与研发团队](./director/README.md)** 是另一个可选入口，复用 Paperclip 管理目标、委派和唤醒，OpenCode 负责按角色调用模型。支持独立核验、接续目标、个人原则、合成检索实验和结果回看。需要已有的 Paperclip 与 OpenCode 环境。下文的轻量服务仍可单独使用。
 

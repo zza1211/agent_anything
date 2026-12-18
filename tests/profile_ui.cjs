@@ -15,18 +15,25 @@ import json,sys,os
 from pathlib import Path
 from director.__main__ import create
 import director.profile as profile
+from director import chief_runtime
 os.environ.update(PROFILE_BASE_URL='http://127.0.0.1:1/v1',PROFILE_MODEL='ui-fixture',PROFILE_LOCAL_ONLY='0')
 def fake(payload,*args,**kwargs):
     request=json.loads(payload)
-    if 'dialogue' in request:
-        ref=request['excerpts'][0]['id']
-        if not request['dialogue']:
-            return json.dumps(dict(action='report',cards=[],ask=dict(question='你负责复核吗？',refs=[ref])))
-        assert request['dialogue'][0]['answer']=='我负责设计'
-        return json.dumps(dict(action='report',cards=[dict(kind='关键判断',body='本人负责设计',refs=[ref])]))
     d=json.loads(payload)['excerpts'][0]
     return json.dumps(dict(cards=[dict(kind='工作方向',body='在验证方案',refs=[d['id']])]))
 profile.call_model=fake
+def assistant(route,messages,tools):
+    prompt=json.loads(messages[1]['content'])
+    if not any(m['role']=='tool' for m in messages):
+        call=dict(id='ui_call',type='function',function=dict(name='doc_search',arguments=json.dumps({'query':'新版本'})))
+        return dict(message=dict(content='',tool_calls=[call]),usage={'total_tokens':100})
+    ref=json.loads(messages[-1]['content'])['excerpts'][0]['id']
+    answer=prompt['dialogue'][-1]['answer'] if prompt['dialogue'] else None
+    body='本人负责'+answer.removeprefix('我负责') if answer else '发现新版本'
+    ask=None if answer else dict(question='你负责复核吗？',refs=[ref])
+    content=json.dumps(dict(cards=[dict(kind='关键判断',body=body,refs=[ref])],ask=ask),ensure_ascii=False)
+    return dict(message=dict(content=content,tool_calls=[]),usage={'total_tokens':150})
+chief_runtime.complete=assistant
 with create(Path(sys.argv[1]),0,True) as http:
     print("http://127.0.0.1:"+str(http.server_port),flush=True)
     http.serve_forever()
@@ -50,7 +57,7 @@ with create(Path(sys.argv[1]),0,True) as http:
       b.click();
     };
     async function until(fn){
-      for(let i=0;i<140;i++){
+      for(let i=0;i<300;i++){
         if(fn())return;
         await new Promise(r=>setTimeout(r,50));
       }
@@ -96,7 +103,27 @@ with create(Path(sys.argv[1]),0,True) as http:
     click('回复并继续');
     await until(()=>$('#investigations').textContent.includes('本人负责设计'));
     await until(()=>$('#records').textContent.includes('本人负责设计'));
-    assert.ok($('#investigations').textContent.includes('2 次模型调用'));
+    assert.ok($('#investigations').textContent.includes('4 次模型调用'));
+    await until(()=>$('#investigations textarea[data-mode=correction]'));
+    const scope=$('#investigations .correction select');
+    assert.equal(scope.value,'');
+    scope.selectedIndex=1;
+    scope.dispatchEvent(new win.Event('change',{bubbles:true}));
+    assert.ok($('#investigations .correction').textContent.includes('整条回答'));
+    $('#investigations textarea[data-mode=correction]').value='我负责复核';
+    click('提交纠正');
+    await until(()=>$('#records').textContent.includes('本人负责复核'));
+    assert.equal(win.document.querySelectorAll('#investigations .memory').length,2);
+    assert.ok($('#investigations .memory').textContent.includes('跟随项目'));
+    click('更正记忆');
+    $('#panel textarea').value='本人只负责校准';
+    click('保存记忆');
+    await until(()=>$('#investigations .memory').textContent.includes('本人只负责校准'));
+    assert.ok($('#investigations .memory').textContent.includes('跟随项目'));
+    click('撤回');
+    click('确认撤回');
+    await until(()=>win.document.querySelectorAll('#investigations .memory').length===1);
+    assert.ok($('#investigations').textContent.includes('依据已变'));
     console.log('PASS one-message inquiry, clarification and grounded report');
     console.log('PASS onboarding UI with isolated local server');
   }finally{

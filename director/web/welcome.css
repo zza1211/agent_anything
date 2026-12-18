@@ -51,6 +51,7 @@ button.danger{color:#a44231}
 #mission .line{margin:6px 0 0;gap:5px}
 #mission label{margin:5px;color:var(--muted)}
 #destination{display:block;margin-top:12px}
+#runtime-note{display:block;margin-top:8px;padding:8px 11px;border-radius:8px;background:#fff0d8;color:#97551b;font-size:13px;white-space:pre-wrap}
 .report .line{margin:8px 0}
 .report textarea{width:100%;margin:10px 0}
 .report .question{background:#edf6f0;border-radius:12px;padding:15px;margin:15px 0}
@@ -58,6 +59,20 @@ button.danger{color:#a44231}
 .report .entry button{margin-left:12px}
 .report .tag{display:inline-block;margin-right:10px}
 .report .progress{height:5px;width:100%;accent-color:var(--green)}
+.report .status-tag{font-size:12px;white-space:nowrap}
+.report .section-label{margin:14px 0 0;color:var(--green);font-size:13px;font-weight:700;letter-spacing:.04em}
+.report .recent-actions{margin:12px 0;padding:10px 13px;border-left:3px solid #a6cfc0;border-radius:0 9px 9px 0;background:#f3faf6}
+.report .recent-actions .line{margin:0 0 4px}
+.report .recent-actions .action{margin:2px 0;color:var(--ink);white-space:pre-wrap}
+.report .remember-option{margin:8px 0 4px}
+.report .remember-option .check{margin:0}
+.report .memory-hint{display:block;margin:2px 0 6px 26px;color:var(--muted);font-size:13px}
+.report .correction{padding-top:6px}
+.report .correction textarea{width:100%;margin:6px 0 4px}
+.memory-section{margin-top:28px}
+.memory-section .box.memory{margin:10px 0}
+.memory-section .box.memory .line{margin:0 0 4px}
+.memory-section .box.memory .entry{padding:8px 0 0}
 .steps,.split{display:grid;gap:20px;grid-template-columns:repeat(3,1fr);margin-top:22px}
 article,aside,.box,.snippet,#questions,dialog{border:1px solid var(--border);border-radius:15px;background:var(--paper);padding:22px}
 article h3{margin-top:8px}

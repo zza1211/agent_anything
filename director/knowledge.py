@@ -133,7 +133,9 @@ class Library:
                               values).lastrowid
 
     def remove(self,sid):
+        from .chief_memory import removing_source
         with self.lock,self.db(True) as db:
+            removing_source(db,sid)
             # Remove derived statements as well, including already invalidated ones.
             db.execute('DELETE FROM cards WHERE id IN (SELECT card FROM origins WHERE source=?)',(sid,))
             require(db.execute('DELETE FROM sources WHERE id=?',(sid,)).rowcount,'不存在该目录')

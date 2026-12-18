@@ -1,0 +1,13 @@
+{
+  "name": "director-chief",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@opencode/sdk": "2.6.1",
+    "@opencode/plugin": "2.6.1",
+    "@opencode/client": "2.6.1"
+  },
+  "optionalDependencies": {
+    "@oven/bun-windows-x64": "1.4.5"
+  }
+}

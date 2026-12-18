@@ -25,7 +25,8 @@ class Explore(unittest.TestCase):
         self.note = self.b/'progress.md'
         self.note.write_text('实际进展 R7 正在复核，需对照。','utf8')
         self.lib = Library(self.root/'runtime')
-        self.app = Explorations(self.lib)
+        # Pin the original bounded investigator as a compatibility regression suite.
+        self.app = Explorations(self.lib,runtime='legacy')
         self.enterContext(patch.dict(os.environ,PROFILE_BASE_URL='http://127.0.0.1:1/v1',
                                      PROFILE_MODEL='mock',PROFILE_LOCAL_ONLY='0',PROFILE_API_KEY=''))
         self.target = list(profile.provider())

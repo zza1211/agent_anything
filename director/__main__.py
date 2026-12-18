@@ -40,6 +40,10 @@ class Workspace:
 
     def post(self,path,data):
         require(isinstance(data,dict),'请求应为 JSON 对象')
+        if path=='/api/explore/forget':
+            return self.explorations.forget(data)
+        if path=='/api/explore/revise':
+            return self.explorations.forget(data,revise=True)
         if path.startswith('/api/profile/'):
             try:
                 if path=='/api/profile/explore':

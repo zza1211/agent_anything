@@ -112,7 +112,7 @@ def report(run,obj,docs):
     cards = profile.validate_output(encode(dict(cards=obj.get('cards'))),docs)
     require(all(c['kind']!='个人偏好' for c in cards),'不能将工作材料归为本人偏好')
     ask = obj.get('ask')
-    if ask and len(run['dialogue'])<2:
+    if ask and (run.get('runtime')=='opencode-v2' or len(run['dialogue'])<2):
         require(isinstance(ask,dict),'追问格式无效')
         question = text(ask,'question',300)
         refs = ask.get('refs')

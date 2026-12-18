@@ -5,14 +5,27 @@
 > 去看看 D:\工作\研究 和 D:\工作\评估，了解我近两周做了什么，特别留意实验卡在哪里，有不清楚的再问我。
 
 1. 给出 1 到 8 个本机绝对路径，支持逐行粘贴，路径含空格时请加引号。默认最近 30 天、较早的背景文档和 Git 提交标题，可以写「不读 Git」。中文解析支持有限的时间、路径与范围表达。只列出明确同意查阅的目录。文件排除请先通过「工作材料」配置，不要仅靠自然语言描述排除范围。
-2. 核对输入框下的模型地址。**点击「交给主脑探索」即允许本轮自动选取和发送片段**，包括用编号代替路径后的委托内容、节选正文、类型、日期和本轮对话。路径会替换为编号，自动过滤无法保证去掉正文里的隐私和凭证。需要逐条审核材料时使用「工作材料」。仅本机摘录只选取代表性原文，无模型分析或追问。
-3. 主脑在指定目录间轮流取样，依据内容决定查关键词、读上下文或直接汇报。搜索新增较少时可补读邻近段落，并在本次许可的目录间交叉核对。每次最多纳入 24 个片段。初次探索和每次答复后各最多 4 次模型调用。只读工具不能打开其他路径或运行命令。支持普通非流式 Chat Completions，默认 DeepSeek 使用[结构化 JSON 输出](https://api-docs.deepseek.com/guides/json_mode/)。
-4. 等待补充时会展示初步判断和一个具体问题，最多两轮追问。直接回复即可继续，也可按已有证据收尾。最终推断自动进入待核对档案，可以以后再确认。问答保存在本次探索中，回答不会自动成为跨项目原则。依据编号经过程序核对，判断仍可能出错。
+2. 核对页面显示的模型地址。**点击「交给主脑探索」即允许向该地址发送模型自主选择的内容**，包括用编号代替目录的委托、相对文件名、文件预览与片段、修改时间、往来回复和相同目录组合在此模型下记住的本人补充。过滤无法保证移除正文中的全部隐私或凭证。仅本机摘录不会调用模型。
+3. OpenCode V2 自主调用列表、按文件阅读、关键词搜索和上下文工具，工作台显示动作、模型调用和依据。完整正文才能作为证据，列表预览不算引用。每条判断限 24 条引用，整个调查可多次翻页。工具只查询授权索引，没有命令、写入、联网或原始路径工具。运行时使用独立临时目录和精简环境，这不是操作系统级沙箱。
+4. 遇到关键信息缺口，页面会显示初步结论和一个问题。可直接回复、跳过问题，或在完成后「提交纠正」。纠正时会发送页面可见的判断，包括你确认或修改过的正文。本人补充在提交时写入，模型失败后仍可撤回。模型推断另存入待核对档案。
 5. 实时进度和最近 12 次探索可在本机工作台查看。关闭页面不会停止服务。停止探索后不再启动下一步，已发出的请求无法撤回。服务重启不会自动重发中断的请求，已在等回复的问题可以继续。原文更新导致依据失效时需重新委托。移除来源会删除相关探索记录。新目录保留本机索引，默认不启用定时更新。已接入目录沿用其排除项、索引时段和 Git 权限，委托不会自动扩大权限。
+
+### 本人补充的使用范围
+
+- **仅本次目录组合**为默认值。以前的记忆继续按此处理。甲和乙一起探索时记住的内容，只在同一地址、同一模型且恰好选择甲乙时自动使用，不受目录顺序影响。
+- **跟随项目**只在你明确选择时生效。选甲后，单看甲或同时看丙和甲都会带入你的整条回答，单看乙或切换模型不会。主脑按本次顺序重新标注甲的编号，不附带当时的问题或其他目录内容。请写完整的项目事实，例如“我负责甲的误报复核，不负责上线”。不要把其他项目的细节写进这条回答。
+- 取消勾选时只在本次探索使用，仍保留本机记录，旧记忆不变。要永久替换某条记忆，在「本人补充」里选择「更正记忆」。更正保留原授权范围，无需模型调用。每次探索带入最近 20 条适用的本人补充。
+- 撤回或更正会使引用旧内容的探索与判断失效。后续补充可能转述旧事实，因此会沿用过该内容的会话逐级暂停自动使用，核对后可单独恢复。移除原始目录也会清理相关记忆，包括当初与该目录一起探索时保存的跟随项目补充。已发送内容无法收回，修订历史保留在本机。
+
+### 探索与恢复
+
+每轮由 SDK 管理原生工具循环，没有固定模型请求次数。连续三轮工具结果没有新证据、累计模型用量达到 9 万 tokens 或耗时达到 235 秒时，下一次调用要求按已有证据收尾。用量含重复历史，供应商未返回用量时以字符数估算。单次模型超时 90 秒，运行时看门狗 360 秒。校验失败可再请求一次修正。停止、断网或模型拒答都可能导致没有最终报告。启动失败仅在尚未发出模型或工具请求时重试一次。
+
+每次追问使用新建的 SDK 进程。工作台从 SQLite 恢复本次委托、最近 12 条对话、上一轮待纠正的判断和最多约 12000 字的已读证据，其他资料可由工具重新核对。不会自动恢复已撤回的旧 SDK 会话。证据编号和范围由程序检查，事实归属与结论仍需核对。
 
 ## 启动
 
-在仓库根目录运行。需要 Python 3.11+ 和 SQLite。数据目录应放在仓库和待分析的项目之外，且只允许本人访问。
+在仓库根目录运行。需要 Python 3.11+ 和 SQLite。启用模型探索时先运行 `npm ci --prefix director/runtime --ignore-scripts --no-audit --no-fund`，使用锁定的 OpenCode SDK 2.6.1。Windows x64 自动安装本地 Bun 1.4.5，其他平台需另备兼容的 Bun。数据目录应放在仓库和待分析的项目之外，且只允许本人访问。下面的命令仅用于离线模式。
 
 ```powershell
 $env:PROFILE_LOCAL_ONLY = '1'
@@ -31,7 +44,7 @@ $env:PROFILE_MODEL = 'your-model'
 python -B -X utf8 -m director ../agent-data --profile-only
 ```
 
-- 网关须支持非流式 OpenAI 兼容 Chat Completions，地址自动追加 `/chat/completions`。使用自定义地址时不会读取 DeepSeek 凭证。只配置模型名或密钥会报缺少地址。
+- 网关须支持非流式 OpenAI 兼容 Chat Completions、tools 和 tool_calls，地址自动追加 `/chat/completions`。工作台进程保管密钥，将非流式回执转换为 SDK 所需的事件。指定专用模型地址时不会回退到外部 DeepSeek。只配置模型名或密钥会报缺少地址。
 - 未配置专用网关且未禁用分析时，自主探索及手动分析默认使用[外部 DeepSeek](https://api-docs.deepseek.com/) 的 `deepseek-flash`。请求时查找 `DEEPSEEK_API_KEY`，没有时尝试当前 OpenCode 登录中的 DeepSeek 密钥。服务不跟随重定向。
 - `PROFILE_LOCAL_ONLY=1` 只禁止档案分析调用模型。目标工作台的主脑与各 Worker 仍使用各自的模型配置，交办目标可能调用外部服务。只需本机整理时请同时使用 `--profile-only`。
 
@@ -58,9 +71,11 @@ python -B -X utf8 -m director ../agent-data --profile-only
 
 | 操作 | 输入与结果 |
 | --- | --- |
-| GET /api/profile/explorations | 本机返回 target（地址和模型名数组）与 runs，含阅读范围、实际搜索动作、依据、结论与追问 |
+| GET /api/profile/explorations | 返回 runtime、ready、runtime_error、target、memories 和 runs。每条含实际动作、依据、进度、追问及带入的 memory_ids |
 | explore | 传 message、唯一 request_id、target 和 send=true，返回异步探索 id。纯本机可传 local=true 代替 target 和 send |
-| respond | 传 id、turn（当前 dialogue 长度）、answer、target、send=true。仅按现有证据收尾时传 id、turn 和 skip=true |
+| respond | 传 id、turn（当前 dialogue 长度）、answer、target、send=true 和可选 remember（默认 true）。跟随项目时显式传 remember=true 和 remember_for（本次 run.sources 中的源 ID，不能用显示序号）。跳过追问传 id、turn 和 skip=true |
+| POST /api/explore/revise | 传本人补充的 id、原 target 与完整 body。更正或恢复暂停的记忆，返回新 id，授权范围不变 |
+| POST /api/explore/forget | 传本人补充的 id，撤回并作废相关判断 |
 | stop | 传 id 停止探索 |
 | preview → add | 传 path、label、days、exclude、git、automatic，得到候选清单和 10 分钟有效的 key。向 add 传 key 后异步读取 |
 | refresh / auto / remove | 按目录 id 更新、设置自动更新 enabled 或移除 |
@@ -69,7 +84,7 @@ python -B -X utf8 -m director ../agent-data --profile-only
 | prepare → analyze | 传 question、refs、可选 cards（id 和 revision 对象数组）。核对返回的 payload、prompt、base、model 后，传一次性 ticket 和 send=true，5 分钟有效 |
 | 交办目标 | 原有 POST /api/goals 可选 memory 数组，元素为确认记录的 id 和 revision |
 
-执行 `python -B -X utf8 -m pytest -q tests` 复验。测试使用临时目录和模拟网关。已安装 Node 22+ 与 jsdom 时可运行 `node tests/profile_ui.cjs` 复验页面交互。
+执行 `python -B -X utf8 -m unittest discover -s tests -p "test_*.py"` 做默认回归。安装 SDK、Node 和 jsdom 后可用 `node tests/profile_ui.cjs` 运行本机页面交互测试。另有**会计费**的 `python -B -X utf8 tests/chief_acceptance.py --live`，使用合成材料和当前指定的模型，通过 HTTP 验证三次服务重启、回答、记忆、跨目录复用、更正和撤回。
 
 ## 与开源项目的关系
 
