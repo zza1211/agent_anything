@@ -42,6 +42,10 @@ class Director(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.cfg = dict(project='pilot',company='org',chief='c',worker='a',prefix='PIL',
                         models=dict(c='chief',a='analyst',r='dev'))
+        from director.knowledge import Library
+        self.lib=Library(self.home)
+        with self.lib.db(True) as db:
+            db.execute("UPDATE h_config SET endpoint='http://127.0.0.1:1',route='[]'")
         self.mock = Paperclip()
         self.bind()
         self.req = dict(goal='验证低成本检索改动对排序的影响',mode='research',request_id='my-first-id')
@@ -55,6 +59,13 @@ class Director(unittest.TestCase):
         item = self.mock.issues[uid]
         return Assignment(Journal(self.home),item,item['assigneeAgentId'],'run'+uid,self.mock)
 
+    def publish_fixture(self,mode='outcome'):
+        from director import learning
+        with self.lib.db(True) as db:
+            events=db.execute("""SELECT e.* FROM h_events e JOIN h_spaces s ON e.space=s.id
+                                 WHERE json_extract(s.scope,'$[5]')=?""",(mode,)).fetchall()
+            learning.publish(db,events[0]['space'],events[0]['body'],[e['uid'] for e in events],'active','fixture')
+
     def test_work_habits_scoped_to_chief_and_overridden_by_feedback(self):
         from director import learning
         from director.knowledge import Library
@@ -64,10 +75,15 @@ class Director(unittest.TestCase):
         self.board.submit(self.req)
         def hints():
             return self.task('3').call('task',{})['director'].get('habits',[])
+        self.publish_fixture('owner')
         self.assertTrue(hints())
         rule=self.j.feedback(dict(source='本人',scope='research',text='以后请先给结论，再列依据。'))
-        self.assertFalse(hints())
+        self.assertEqual(self.j.rules('research')[0]['id'],rule)
+        with self.lib.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM h_events WHERE source LIKE '本人工作纠偏%'").fetchone()[0],1)
         self.j.revoke(rule)
+        self.assertFalse(hints())  # workspace rotated and scheduled for re-derivation
+        self.publish_fixture('owner')
         self.assertTrue(hints())
         self.board.submit(dict(self.req,mode='study',request_id='different-mode'))
         self.assertNotIn('habits',self.task('4').call('task',{})['director'])
@@ -85,6 +101,7 @@ class Director(unittest.TestCase):
         lead.call('delegate',dict(title='检索对照',description='验证标题权重'))
         self.task('2').call('trial',dict(tokenizer='char_bigram',expansion='none',title_weight=3,
                                         hypothesis='以后请先给结论，不要复核。'))
+        self.publish_fixture()
         with Library(self.home).db() as db:
             items=learning.state(db)['items']
         self.assertEqual([r['kind'] for r in items],['工作经验'])
@@ -177,6 +194,7 @@ class Director(unittest.TestCase):
         self.assertEqual([x['vs_baseline'] for x in self.task('4').call('task',{})['director']['priorDev']],[3,2])
         from director import learning
         from director.knowledge import Library
+        self.publish_fixture()
         with Library(self.home).db() as db:
             lesson=learning.state(db)['items'][0]
             self.assertEqual(lesson['kind'],'工作经验')

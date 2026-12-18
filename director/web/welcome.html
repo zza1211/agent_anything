@@ -33,7 +33,7 @@
           <div class="line mission-actions">
             <div class="mission-options">
               <label class="check" id="offline-option"><input type="checkbox" id="offline">仅本机摘录</label>
-              <label class="check" for="no-learn" title="这一轮不保存任何习惯"><input type="checkbox" id="no-learn" aria-describedby="learn-hint">这次不学习</label>
+              <label class="check" for="no-learn" title="这一轮不同步，也不用于形成新的观察"><input type="checkbox" id="no-learn" aria-describedby="learn-hint">这次不学习</label>
             </div>
             <button id="launch" type="submit" class="primary" disabled>连接主脑…</button>
           </div>
@@ -49,10 +49,12 @@
           <p>一句话可写多个本机绝对目录（最多 8 个），用顿号、逗号或“和”连接，也可以逐行粘贴。含空格的路径请加引号。默认查看近期 30 天、背景文档和 Git 提交标题，可写“近两周”或“不读 Git”。接入过的目录沿用原权限。</p>
           <p>保留本机索引，不会启动定时任务。主脑会在本轮预算内自行查阅和追问，达到上限后按现有证据收尾。敏感信息过滤不保证完整，请仅委托允许分享的目录。</p>
           <p>回答后可勾选“在本次目录组合中记住”。这些本人补充仅保存在本机，只在同组目录的后续探索中自动使用；取消勾选则仅本次有效，也可以在下方撤回。</p>
+          <p>记忆服务已连接且持续学习开启时，新授权的委托文字和本人补充会同步到独立的 Honcho 记忆服务并在后台反思，可能产生费用；默认只同步新授权内容，不会补传旧记录，也不会扩大读取权限。停用只停止后续同步和参考，已同步到远端的内容不会自动删除，远端清理状态见下方“持续认知”。</p>
         </details>
         <details id="chat-help" hidden><summary>日常交流说明</summary>
           <p>日常交流不需要指定目录，也不会读取目录或执行任务。发送内容是你的这句话和最近最多 4 轮对话，会交给当前模型处理，可能产生费用。如果上一句理解有误，下一句直接纠正即可。</p>
-          <p>默认从交流中学习，同一地址和模型可在聊天与目录探索中参考这些习惯。勾选“这次不学习”可跳过本轮学习和上文，消息仍保存在本机。删除整段对话也会移除关联学习依据。</p>
+          <p>记忆服务已连接且持续学习开启时，新授权的日常交流、目录探索和工作目标内容会同步到独立的 Honcho 记忆服务，在后台形成可回溯的观察；默认只同步新授权内容，不会补传旧记录。同步与反思可能产生模型费用，学习不会授予新的目录或任务权限。</p>
+          <p>勾选“这次不学习”只跳过本轮同步与学习，消息仍保存在本机。停用会停止后续同步与参考，但不会删除已经同步到远端的内容，远端清理会单独排队。</p>
         </details>
       </div>
       <svg viewBox="0 0 350 230" aria-hidden="true" class="art">
@@ -79,10 +81,21 @@
           <h2 id="learning-title">持续认知</h2>
           <small id="learning-summary"></small>
         </div>
-        <label class="check learning-master"><input type="checkbox" id="learning-toggle" aria-describedby="learning-note"><span>持续学习</span></label>
+        <div class="learning-controls">
+          <button type="button" id="learning-reflect" class="link learning-reflect" data-learning-action="reflect" hidden>立即反思</button>
+          <label class="check learning-master"><input type="checkbox" id="learning-toggle" aria-describedby="learning-note"><span>持续学习</span></label>
+        </div>
       </div>
       <p id="learning-note"></p>
+      <div id="learning-status" class="learning-status" role="status" aria-live="polite" hidden></div>
+      <div id="learning-error" class="warning learning-error" role="alert" hidden></div>
       <div id="learning-list"></div>
+      <details id="learning-details" class="learning-details" hidden>
+        <summary>跨服务、权限与费用说明</summary>
+        <p>持续学习使用独立于本机工作台的 Honcho 记忆服务，属于跨服务处理：连接并开启后，新授权的日常交流、目录探索和工作目标内容会发送到下方显示的服务地址。不会向记忆服务同步目录原文、模型回答或开启前的旧历史；单轮跳过或停用的内容不会同步。</p>
+        <p>同步、嵌入与后台反思会调用模型，可能产生费用，金额取决于所配置的服务和网关。学习只提供可供核对和质疑的观察，不会授予读取目录、调用工具或执行任务的权限；候选与存疑观察不是事实。</p>
+        <p>停用只停止后续同步和参考，不会删除已经同步到远端的内容；纠正或忽略会停用基于同一依据的旧判断，原始记录仍保留。删除对话或撤回来源后，原空间的清理会单独排队，可在「待远端清理」查看。清理完成前，不能视为远端已删除。</p>
+      </details>
     </section>
     <div class="line"><h2>个人档案</h2><button class="link" data-note>补充一条自述</button></div>
     <p id="intro"></p>

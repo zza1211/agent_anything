@@ -87,14 +87,21 @@ class Journal:
             old = db.execute('SELECT id FROM rules WHERE text=? AND scope=? AND active=1',(rule,scope)).fetchone()
             if old:
                 return old[0]
-            return db.execute('INSERT INTO rules(text,scope,source,created_at) VALUES(?,?,?,?)',
+            rid=db.execute('INSERT INTO rules(text,scope,source,created_at) VALUES(?,?,?,?)',
                               (rule,scope,source,now())).lastrowid
+
+        from .learning import board_rule
+        board_rule(self,rid,rule,scope)
+        return rid
 
     def revoke(self, rid):
         require(type(rid) is int and 0<rid<2**63,'规则编号无效')
         with self.db(True) as db:
             require(db.execute('UPDATE rules SET active=0,revoked_at=? WHERE id=? AND active=1',
                                (now(),rid)).rowcount,'规则不存在或已撤销')
+
+        from .learning import board_rule
+        board_rule(self,rid)
 
     def observations(self, gid):
         """Only measured development outcomes transfer. Never expose holdout scores as tuning input."""

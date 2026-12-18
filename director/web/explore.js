@@ -9,12 +9,15 @@
   const exploreHelp=$('explore-help'), chatHelp=$('chat-help');
   const learningSection=$('learning'), learningToggle=$('learning-toggle'), learningList=$('learning-list');
   const learningSummary=$('learning-summary'), learningNote=$('learning-note');
+  const learningStatus=$('learning-status'), learningError=$('learning-error');
+  const learningReflect=$('learning-reflect'), learningDetails=$('learning-details');
   const drafts=new Map(), instructions={explore:'',chat:''}, STORE='director.explore.drafts.v1';
   const statusLabels={running:'探索中',waiting:'等你回复',done:'已完成',failed:'未完成',
     cancelled:'已停止',stale:'依据已变',interrupted:'已中断'};
   const chatStatusLabels={running:'思考中',waiting:'等待回复',done:'已完成',failed:'未完成',
     cancelled:'已停止',interrupted:'已中断'};
-  const learningStatusLabels={active:'正在参考',candidate:'候选观察中',paused:'已暂停',dismissed:'已忽略'};
+  const learningStatusLabels={active:'正在参考',candidate:'候选线索（未确认）',
+    uncertain:'存疑（待核实）',paused:'已暂停',dismissed:'已忽略'};
   const COPY={
     explore:{
       headline:'最近的工作，从哪里看起？',
@@ -30,7 +33,7 @@
     }
   };
   let snapshot, last='', pollTimer, request=0, attempt=null, sending=false;
-  let mode='explore', learningBusy=false, learningKey='';
+  let mode='explore', learningBusy=false, learningKey='', learningStatusKey='';
   const pendingChatIds=new Set(), knownChatStatus=new Map(), chatContinuations=new Map();
   const priorLearningStatus=new Map();
 
@@ -225,13 +228,55 @@
     const learning=snapshot&&snapshot.learning;
     return learning&&typeof learning==='object'?learning:null;
   }
+  const finiteCount=value=>{const n=Number(value);return Number.isFinite(n)&&n>=0?Math.trunc(n):0;};
+  function learningEngine(learning){
+    return learning&&(learning.engine==='honcho'||learning.engine==='offline')?learning.engine:'';
+  }
+  function learningCanReflect(learning){
+    return !!learning&&learning.engine==='honcho'&&learning.enabled===true;
+  }
+  function learningNoteText(learning){
+    const engine=learningEngine(learning), enabled=learning&&learning.enabled===true;
+    if(engine==='honcho'){
+      return enabled?
+        '持续学习已开启，会跨服务同步：日常交流、目录探索和工作目标中新授权的本人原话会发送到独立的 Honcho 记忆服务，在后台形成可回溯的观察。默认只同步新授权内容，不会补传旧记录。候选和存疑观察只是待核对的线索，不是事实。同步、嵌入与反思可能产生模型费用，学习不会扩大你的目录、模型或任务权限。后台会自动反思，通常无需手动操作。停用只停止后续同步和参考，不会删除已同步内容，远端清理另行排队。':
+        '持续学习已停用。新内容不再同步到 Honcho 记忆服务，也不会参考新形成的观察；已同步到远端的内容仍然保留，停用不等于删除，远端清理完成前不能视为已清除。已有记录仍可查看、纠正或恢复。';
+    }
+    if(engine==='offline'){
+      return enabled?
+        '记忆服务当前离线（未连接 Honcho）：新内容不会同步，也不会积累或参考新的观察；离线期间不会产生同步或反思费用。下方已有记录仍可查看、纠正。':
+        '持续学习已停用，记忆服务当前离线：新内容不会同步，也不会积累新的观察；已有记录仍可查看和纠正。';
+    }
+    return enabled?
+      '持续学习已开启。主脑会在原有授权范围内参考从本人原话整理的经验；候选观察只是待核对的线索，不是事实。学习不会授予新权限，停用只停止后续学习，不等于删除已有记录。':
+      '持续学习已关闭，新交流不会用于学习，也不会形成新的观察；已有记录仍可查看和纠正。';
+  }
   function updateLearnHint(){
     if(!learnHint)return;
     const learning=learningData();
-    const paused=learning&&learning.enabled===false;
-    learnHint.textContent=paused||noLearn.checked?
-      (paused?'持续学习已关闭。':'仅本轮跳过学习。')+'不带入习惯或日常对话历史，仍保存本机记录。已明确保存的项目补充单独管理。':
-      '同一模型可在聊天和探索中参考日常习惯。项目习惯只在对应目录生效。';
+    const engine=learningEngine(learning), off=!!learning&&learning.enabled===false;
+    if(off){
+      learnHint.textContent=engine==='honcho'?
+        '持续学习已停用：新内容不再同步到 Honcho 记忆服务，也不会形成或参考新的观察；已同步的远端内容不会自动删除。':
+        engine==='offline'?'持续学习已停用，记忆服务当前离线：新内容不会同步或积累。':
+          '持续学习已关闭：新交流不会用于学习，已有记录仍可查看。';
+      return;
+    }
+    if(noLearn.checked){
+      learnHint.textContent=engine==='honcho'?
+        '仅本轮不学习：本轮内容不会同步到 Honcho 记忆服务，也不会形成新的观察；消息仍保存在本机。':
+        '仅本轮不学习：本轮内容不会用于形成新的观察；消息仍保存在本机。';
+      return;
+    }
+    if(engine==='offline'){
+      learnHint.textContent='记忆服务当前离线：新内容不会同步，也不会积累新的观察。';
+      return;
+    }
+    if(engine==='honcho'){
+      learnHint.textContent='本轮内容会按当前授权范围同步到 Honcho 记忆服务并在后台反思，可能产生费用；默认只同步新授权内容，不补传旧记录，也不会扩大访问权限。';
+      return;
+    }
+    learnHint.textContent='同一模型可在日常交流与目录探索中参考已核对的观察；候选与存疑观察只是线索，不是事实。';
   }
   function renderRoute(){
     if(!snapshot)return;
@@ -252,7 +297,7 @@
       launch.textContent=running?'主脑思考中…':sending?'正在发送…':'发送给主脑 →';
       if(ready){
         const model=targetLabel(snapshot.target);
-        destination.textContent=(model?model+'　':'')+'将向当前模型发送消息、适用习惯和最多 4 轮对话。不读取目录，可能产生费用。';
+        destination.textContent=(model?model+'　':'')+'将向当前模型发送消息、适用的记忆观察和最多 4 轮对话。不读取目录，可能产生费用。';
       }else{
         let why=v2?error:str(snapshot.runtime_error||snapshot.error);
         if(!snapshot.target)why=why||'尚未选择模型';
@@ -273,7 +318,7 @@
       }else{
         const model=targetLabel(snapshot.target);
         destination.textContent=(model?model+'　':'')+
-          '提交即允许发送委托、授权目录的相对文件名和片段、适用习惯、本人补充与本次回复，可能产生费用。';
+          '提交即允许发送委托、授权目录的相对文件名和片段、适用的记忆观察、本人补充与本次回复，可能产生费用。';
       }
     }
     modeButtons.forEach(btn=>{btn.disabled=!!sending;});
@@ -460,7 +505,7 @@
       if(r.status==='done'&&!reply)box.append(para('这次没有收到答复，可以再发一次。'));
       if(r.status!=='done'&&str(r.progress))box.append(para(str(r.progress)));
       box.append(button('删除这段对话',()=>show('删除整段对话？',
-        para('这会移除本机保存的该段对话和关联的习惯依据。已发送给模型的内容无法收回。'),
+        para('这会移除本机保存的该段对话和关联的学习依据。已发送给模型的内容无法收回。'),
         button('确认删除对话',async()=>{
           await api('remove-chat',{id:r.id});
           $('modal').close();
@@ -585,40 +630,111 @@
         },'danger')));
   }
 
+  function learningChip(text,className){
+    return el('span','learning-chip'+(className?' '+className:''),text);
+  }
+  function drawLearningStatus(learning){
+    const engine=learningEngine(learning);
+    const message=str(learning&&learning.error).trim();
+    if(learningError){learningError.hidden=!message;learningError.textContent=message?'记忆服务错误：'+message:'';}
+    if(learningDetails)learningDetails.hidden=!engine;
+    if(!learningStatus)return;
+    learningStatus.hidden=!engine;
+    if(!engine){
+      if(learningStatusKey){learningStatusKey='';learningStatus.replaceChildren();}
+      return;
+    }
+    const enabled=learning.enabled===true;
+    const pending=finiteCount(learning.pending), cleanup=finiteCount(learning.cleanup);
+    const lastSync=Number(learning.last_sync);
+    const hasLast=learning.last_sync!==null&&learning.last_sync!==undefined&&learning.last_sync!==''&&
+      Number.isFinite(lastSync)&&lastSync>0;
+    const endpointText=str(learning.endpoint).trim();
+    const key=JSON.stringify([engine,enabled,learning.reflecting===true,pending,cleanup,
+      hasLast?lastSync:null,endpointText]);
+    if(key===learningStatusKey&&learningStatus.childNodes.length)return;
+    learningStatusKey=key;
+    learningStatus.replaceChildren();
+    if(engine==='honcho'){
+      learningStatus.append(
+        learningChip(enabled?'Honcho 记忆服务已配置':'Honcho 记忆服务已停用',enabled?'is-ok':'is-off'),
+        learningChip(learning.reflecting===true?'后台正在反思中':pending>0?'后台排队中':'后台空闲',
+          learning.reflecting===true?'is-busy':''),
+        learningChip('待处理 '+pending+' 条'),
+        learningChip('待远端清理 '+cleanup+' 项',cleanup>0?'is-warn':''),
+        learningChip(hasLast?'上次同步 '+date(lastSync):'尚未同步'),
+        learningChip('服务地址 '+(endpointText||'未配置'),endpointText?'learning-endpoint':'is-warn'));
+    }else{
+      learningStatus.append(learningChip('记忆服务离线（未连接 Honcho）','is-warn'));
+      if(learning.reflecting===true)learningStatus.append(learningChip('后台正在反思中','is-busy'));
+      learningStatus.append(
+        learningChip('待处理 '+pending+' 条'),
+        learningChip('待远端清理 '+cleanup+' 项',cleanup>0?'is-warn':''),
+        learningChip(hasLast?'上次同步 '+date(lastSync):'尚未同步'),
+        learningChip('服务地址 '+(endpointText||'未配置'),endpointText?'learning-endpoint':'is-warn'));
+    }
+  }
   function learningItem(item){
-    const status=Object.prototype.hasOwnProperty.call(learningStatusLabels,item.status)?item.status:'';
-    const statusText=learningData()?.enabled===false&&status==='active'?'已暂停':learningStatusLabels[item.status]||str(item.status)||'状态未知';
-    const label=str(item.label)||'未命名的习惯';
-    const kind=str(item.kind)||'习惯';
+    const learning=learningData();
+    const rawStatus=str(item.status);
+    const knownStatus=Object.prototype.hasOwnProperty.call(learningStatusLabels,rawStatus);
+    const status=knownStatus?rawStatus:'';
+    const masterOff=!!learning&&learning.enabled===false;
+    const paused=masterOff&&(rawStatus==='active'||rawStatus==='candidate'||rawStatus==='uncertain');
+    const shownStatus=paused?'paused':status;
+    const statusText=learningStatusLabels[shownStatus]||rawStatus||'状态未知';
+    const label=str(item.label).trim()||'未命名的观察';
+    const kind=str(item.kind).trim()||'观察';
     const scope=str(item.scope).trim();
-    const count=Number(item.count);
-    const meta=[scope,Number.isFinite(count)&&count>0?'有效依据来自 '+Math.trunc(count)+' 次独立交流或任务':''].filter(Boolean).join(' · ');
+    const count=Number(item.count), updated=Number(item.updated);
+    const meta=[];
+    if(scope)meta.push('范围：'+scope);
+    if(Number.isFinite(count)&&count>0)meta.push('有效依据来自 '+Math.trunc(count)+' 次独立交流或任务');
+    if(Number.isFinite(updated)&&updated>0)meta.push('更新于 '+date(updated));
     const main=el('div','learning-item-main',
       el('span','tag learning-kind',kind),el('strong','learning-label',label),
-      el('span','learning-state state-'+(status||'unknown'),statusText));
+      el('span','learning-state state-'+(shownStatus||'unknown'),statusText));
     const actions=el('div','learning-actions');
-    if(item.status==='dismissed'){
+    if(learningEngine(learning)){
+      const correct=button('纠正',()=>openLearningCorrection(item),'link');
+      correct.dataset.learningAction='correct';correct.dataset.id=str(item.id);
+      correct.title='用你的原话纠正这条观察';
+      actions.append(correct);
+    }
+    if(rawStatus==='dismissed'){
       const restore=button('恢复',()=>changeLearning(item,'restore'),'link');
       restore.dataset.learningAction='restore';restore.dataset.id=str(item.id);
-      restore.title='误点后可恢复这条习惯';
+      restore.title='误点后可恢复这条观察';
       actions.append(restore);
     }else{
       const dismiss=button('别再用',()=>changeLearning(item,'dismiss'),'link danger');
       dismiss.dataset.learningAction='dismiss';dismiss.dataset.id=str(item.id);
-      dismiss.title='忽略这条习惯，之后可以恢复';
+      dismiss.title='忽略这条观察，之后可以恢复';
       actions.append(dismiss);
     }
-    const box=el('article','learning-item'+(status?' is-'+status:''),line(main,actions));
-    if(meta)box.append(el('small','learning-meta',meta));
+    const box=el('article','learning-item'+(status?' is-'+status:'')+(paused?' is-paused':''),line(main,actions));
+    box.dataset.learningId=str(item.id);
+    if(meta.length)box.append(el('small','learning-meta',meta.join(' · ')));
+    if(item.reason)box.append(el('small','learning-meta',str(item.reason)));
+    if(rawStatus==='candidate'||rawStatus==='uncertain'){
+      box.append(el('small','learning-caveat',rawStatus==='candidate'?
+        '候选线索：来自有限的本人原话，尚未核实，不作为事实或新的权限。':
+        '存疑观察：依据存在矛盾或不足，尚待核实，不作为事实或新的权限。'));
+    }
     const examples=arr(item.examples).filter(example=>example&&typeof example==='object');
+    const sources=[...new Set(examples.map(example=>str(example.source).trim()).filter(Boolean))];
+    if(sources.length){
+      box.append(el('small','learning-sources','来源：'+sources.slice(0,3).join('、')+
+        (sources.length>3?' 等 '+sources.length+' 个来源':'')));
+    }
     if(examples.length){
       const evidence=el('details','learning-evidence');
-      evidence.append(el('summary','','查看依据（'+examples.length+'）'));
+      evidence.append(el('summary','','查看来源与依据（'+examples.length+'）'));
       for(const example of examples){
         const source=str(example.source).trim()||'交流记录';
-        const updated=Number(example.updated);
+        const exampleUpdated=Number(example.updated);
         evidence.append(el('div','learning-example',
-          el('small','',source+(Number.isFinite(updated)?' · '+date(updated):'')),
+          el('small','','来源：'+source+(Number.isFinite(exampleUpdated)?' · '+date(exampleUpdated):'')),
           el('div','learning-quote',str(example.quote))));
       }
       box.append(evidence);
@@ -627,7 +743,7 @@
   }
   function applyLearningResponse(result,fallback){
     if(result&&result.learning&&typeof result.learning==='object'){
-      if(snapshot)snapshot.learning=result.learning;
+      if(snapshot)snapshot.learning={...(snapshot.learning&&typeof snapshot.learning==='object'?snapshot.learning:{}),...result.learning};
       return;
     }
     const learning=learningData();
@@ -652,23 +768,75 @@
     if(!learning){learningKey='';updateLearnHint();return;}
     const items=arr(learning.items).filter(item=>item&&typeof item==='object');
     const enabled=learning.enabled===true;
+    const engine=learningEngine(learning);
+    drawLearningStatus(learning);
+    if(learningToggle){learningToggle.checked=enabled;learningToggle.disabled=learningBusy;}
+    if(learningReflect){
+      learningReflect.hidden=!learningCanReflect(learning);
+      learningReflect.disabled=learningBusy||learning.reflecting===true;
+      learningReflect.setAttribute('aria-busy',learning.reflecting===true?'true':'false');
+      learningReflect.title=learning.reflecting===true?
+        '后台正在反思，完成后状态会自动更新。':
+        '后台会自动反思，通常无需手动操作；点击会让排队内容尽快处理，可能产生费用。';
+    }
+    if(learningSummary)learningSummary.textContent=enabled?
+      '已开启 · 共 '+items.length+' 条':'已关闭 · 保留 '+items.length+' 条';
+    if(learningNote)learningNote.textContent=learningNoteText(learning);
+    updateLearnHint();
     const key=JSON.stringify(learning);
     if(key===learningKey&&learningList.childNodes.length)return;
     learningKey=key;
-    if(learningToggle){learningToggle.checked=enabled;learningToggle.disabled=learningBusy;}
-    if(learningSummary)learningSummary.textContent=enabled?
-      '已开启 · 共 '+items.length+' 条':'已关闭 · 保留 '+items.length+' 条';
-    if(learningNote)learningNote.textContent=enabled?
-      '明确的长期要求可立即生效。一般倾向需要在 90 天内重复出现，才会自动参考。研发任务经验单独保留在对应项目和模式中。':
-      '持续学习已关闭，新交流不会参考或积累习惯；已有记录仍可查看。恢复开启后才会继续参考，候选观察无需逐条确认。';
     learningList.replaceChildren();
     if(!items.length){
-      learningList.append(el('p','learning-empty',enabled?
-        '暂时还没有记录。多交流几次，这里会出现观察到的习惯。':'持续学习已关闭，暂时没有记录。'));
+      let empty;
+      if(engine==='offline')empty=enabled?
+        '记忆服务当前离线，不会积累新的观察；已有记录会显示在这里。':'持续学习已停用，暂无记录。';
+      else if(engine==='honcho')empty=enabled?
+        '还没有可参考的记录。新授权的本人原话会在后台处理，候选与存疑观察会显示在这里供你核对。':'持续学习已停用，暂无记录。';
+      else empty=enabled?'暂时还没有记录。多交流几次，这里会出现观察到的经验。':'持续学习已关闭，暂时没有记录。';
+      learningList.append(el('p','learning-empty',empty));
     }
     for(const item of items)learningList.append(learningItem(item));
     if(learningToggle)learningToggle.disabled=learningBusy;
-    updateLearnHint();
+  }
+  function openLearningCorrection(item){
+    const body=input('textarea',{rows:4,maxLength:800,placeholder:'用你自己的话说明哪里不对、实际情况是什么…'});
+    body.setAttribute('aria-label','用你的原话纠正这条观察');
+    const meta=[str(item.kind).trim(),str(item.scope).trim()].filter(Boolean).join(' · ');
+    const target=el('div','box learning-correction-target',...(meta?[el('small','',meta)]:[]),
+      el('div','entry',str(item.label)));
+    show('用原话纠正这条观察',
+      para('写出实际情况，或指出这条观察哪里不对。你的原话会作为纠正依据跨服务发送给 Honcho 记忆服务；候选与存疑观察只是待核对的线索，不是事实。'),
+      target,body,
+      el('small','','纠正可能产生模型费用；会同时停用依赖相同原话的推断，不会扩大目录、模型或任务权限。'),
+      button('提交纠正',async()=>{
+        const words=body.value.trim();
+        if(!words)throw Error('请先写下你的纠正。');
+        const result=await api('learning',{id:item.id,action:'correct',body:words});
+        chatContinuations.clear();
+        applyLearningResponse(result,()=>{});
+        $('modal').close();
+        learningKey='';
+        await refresh();
+        notify('已提交你的纠正，记忆服务会按原话重新核对。');
+      },'primary'));
+  }
+  async function reflectLearning(){
+    const learning=learningData();
+    if(!learningCanReflect(learning)||learningBusy||learning.reflecting===true)return;
+    learningBusy=true;
+    learningKey='';
+    drawLearning();
+    try{
+      const result=await api('learning',{action:'reflect'});
+      applyLearningResponse(result,()=>{});
+      chatContinuations.clear();
+      learningKey='';
+      drawLearning();
+      await refresh();
+      notify('已请 Honcho 记忆服务尽快处理后台反思。');
+    }catch(e){failure(e);}
+    finally{learningBusy=false;learningKey='';drawLearning();}
   }
   async function changeLearning(item,action){
     const learning=learningData();
@@ -693,7 +861,7 @@
       learningKey='';
       drawLearning();
       await refresh();
-      notify(action==='dismiss'?'已忽略这条习惯，可随时恢复。':'已恢复这条习惯。');
+      notify(action==='dismiss'?'已忽略这条观察，可随时恢复。':'已恢复这条观察。');
     }catch(e){failure(e);}
   }
 
@@ -744,8 +912,13 @@
           !current.runs.some(r=>r&&r.id===o.id&&r.status==='running')))await load();
     }catch(e){failure(e)}
     finally{
-      if(token===request)pollTimer=setTimeout(()=>refresh(),
-        arr(snapshot&&snapshot.runs).some(r=>r&&r.status==='running')?1100:15000);
+      if(token===request){
+        const running=arr(snapshot&&snapshot.runs).some(r=>r&&r.status==='running');
+        const learning=learningData();
+        const syncing=!!learning&&learning.engine==='honcho'&&learning.enabled===true&&
+          (learning.reflecting===true||finiteCount(learning.pending)>0||finiteCount(learning.cleanup)>0);
+        pollTimer=setTimeout(()=>refresh(),running?1100:syncing?3000:15000);
+      }
     }
   }
   $('mission').onsubmit=act(async()=>{
@@ -794,6 +967,7 @@
     notify('下一句会开始一段新对话。');
     field.focus?.();
   });
+  if(learningReflect)learningReflect.addEventListener('click',reflectLearning);
   if(learningToggle)learningToggle.addEventListener('change',async()=>{
     const learning=learningData();
     if(!learning||learningBusy)return;
@@ -806,13 +980,14 @@
       learningKey='';
       drawLearning();
       await refresh();
-      notify(enabled?'已开启持续学习。':'已关闭持续学习，新的交流不会参考或积累习惯。');
+      notify(enabled?'已开启持续学习。':'已停用持续学习：新内容不会继续同步或参考，已同步的远端内容不会自动删除。');
     }catch(e){
       learningToggle.checked=!!(snapshot&&snapshot.learning&&snapshot.learning.enabled);
       failure(e);
     }finally{
       learningBusy=false;
-      learningToggle.disabled=false;
+      learningKey='';
+      drawLearning();
     }
   });
   document.addEventListener('profile-refresh',()=>refresh());

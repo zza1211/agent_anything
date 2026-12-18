@@ -26,6 +26,7 @@ class Workspace:
     def __init__(self, board,home=None):
         self.board = board
         self.profile = Profile(home or board.j.home)
+        learning.configure(self.profile.lib)
         self.explorations = Explorations(self.profile.lib)
         self._lock = threading.Lock()
         self._cached = None
@@ -154,6 +155,8 @@ if __name__=='__main__':
     args = parser.parse_args()
     with create(args.home,args.port,args.profile_only) as http:
         stop = threading.Event()
+        from .reflection import Worker
+        threading.Thread(target=Worker(http.app.profile.lib).run,args=(stop,),daemon=True).start()
         def monitor():
             while not stop.is_set():
                 try:

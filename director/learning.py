@@ -1,317 +1,393 @@
-"""Local evidence ledger. Derive habits from live evidence; never promote them into permissions."""
+"""Durable owner evidence and local recall. Only the background service contacts Honcho."""
+import hashlib
 import json
 import logging
+import os
 import re
 import time
-from collections import defaultdict
+import uuid
 
+from brain.preferences import _contains_sensitive
 from . import indexer
-from .state import encode,require
+from .state import encode,require,text
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS learning_control(
  id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL DEFAULT 1, cutoff REAL NOT NULL DEFAULT 0);
 INSERT OR IGNORE INTO learning_control(id) VALUES(1);
-CREATE TABLE IF NOT EXISTS habits(
- id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, code TEXT NOT NULL,
- display TEXT NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0, UNIQUE(scope,code));
-CREATE TABLE IF NOT EXISTS habit_evidence(
- id INTEGER PRIMARY KEY AUTOINCREMENT, habit INTEGER NOT NULL REFERENCES habits ON DELETE CASCADE,
- episode TEXT NOT NULL, origin TEXT NOT NULL, source TEXT NOT NULL, quote TEXT NOT NULL,
- strength TEXT NOT NULL, updated REAL NOT NULL, investigation INTEGER, note INTEGER,
- UNIQUE(habit,origin));
-CREATE INDEX IF NOT EXISTS habit_run ON habit_evidence(investigation);
-CREATE INDEX IF NOT EXISTS habit_note ON habit_evidence(note);
+CREATE TABLE IF NOT EXISTS h_config(
+ id INTEGER PRIMARY KEY CHECK(id=1), endpoint TEXT, route TEXT, problem TEXT NOT NULL DEFAULT '');
+INSERT OR IGNORE INTO h_config(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS h_spaces(
+ id INTEGER PRIMARY KEY, endpoint TEXT NOT NULL, route TEXT NOT NULL, scope TEXT NOT NULL,
+ display TEXT NOT NULL, workspace TEXT NOT NULL UNIQUE, rev INTEGER DEFAULT 0,
+ stage TEXT DEFAULT 'idle', due REAL DEFAULT 0, synced REAL, error TEXT DEFAULT '',
+ force INTEGER DEFAULT 0, dream TEXT, dream_at REAL DEFAULT 0, failures INTEGER DEFAULT 0, last_event INTEGER DEFAULT 0,
+ UNIQUE(endpoint,route,scope));
+CREATE TABLE IF NOT EXISTS h_events(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT UNIQUE NOT NULL, space INTEGER NOT NULL REFERENCES h_spaces,
+ origin TEXT NOT NULL, episode TEXT NOT NULL, source TEXT NOT NULL, body TEXT NOT NULL,
+ created REAL NOT NULL, investigation INTEGER, note INTEGER, remote TEXT, priority INTEGER DEFAULT 0,
+ UNIQUE(space,origin));
+CREATE INDEX IF NOT EXISTS h_investigation ON h_events(investigation);
+CREATE INDEX IF NOT EXISTS h_note ON h_events(note);
+CREATE TABLE IF NOT EXISTS h_cleanup(
+ workspace TEXT PRIMARY KEY, endpoint TEXT NOT NULL, due REAL DEFAULT 0, error TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS h_observations(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, space INTEGER NOT NULL REFERENCES h_spaces,
+ signature TEXT NOT NULL, body TEXT NOT NULL, evidence TEXT NOT NULL, status TEXT NOT NULL,
+ updated REAL NOT NULL, reason TEXT NOT NULL DEFAULT '', direct INTEGER DEFAULT 0,
+ UNIQUE(space,signature));
+CREATE TABLE IF NOT EXISTS h_suppressed(
+ observation INTEGER REFERENCES h_observations ON DELETE CASCADE, uid TEXT REFERENCES h_events(uid) ON DELETE CASCADE,
+ PRIMARY KEY(observation,uid));
+CREATE TRIGGER IF NOT EXISTS h_invalidate BEFORE DELETE ON h_events BEGIN
+ INSERT OR IGNORE INTO h_cleanup(workspace,endpoint)
+ SELECT workspace,endpoint FROM h_spaces WHERE id=old.space AND (stage!='idle' OR synced IS NOT NULL);
+ DELETE FROM h_observations WHERE space=old.space AND
+    ((direct=0 AND id NOT IN (SELECT observation FROM h_suppressed)) OR EXISTS(SELECT 1 FROM json_each(evidence) WHERE value=old.uid));
+ UPDATE h_events SET remote=NULL WHERE space=old.space AND id!=old.id;
+ UPDATE h_spaces SET workspace='aa-chief-'||lower(hex(randomblob(16))),rev=rev+1,
+  stage='dirty',due=0,synced=NULL,error='',force=0,dream=NULL,dream_at=0,last_event=0 WHERE id=old.space;
+END;
 """
-# Install with the investigation tables, not in the standalone Paperclip journal.
 TRIGGERS = """
-CREATE TRIGGER IF NOT EXISTS learning_remove_run BEFORE DELETE ON investigations BEGIN
- DELETE FROM habit_evidence WHERE investigation=OLD.id;
+-- A correction entered via the observation panel may have no investigation FK.
+CREATE TRIGGER IF NOT EXISTS h_remove_source BEFORE DELETE ON sources BEGIN
+ DELETE FROM h_events WHERE space IN (
+   SELECT id FROM (SELECT id,CASE WHEN json_extract(scope,'$[0]')='outcome'
+                          THEN json_extract(scope,'$[1]') ELSE scope END AS k FROM h_spaces)
+   WHERE (json_extract(k,'$[0]')='project' AND json_extract(k,'$[1]')=OLD.id)
+      OR (json_type(k,'$[0]')='array' AND OLD.id IN (SELECT value FROM json_each(k,'$[0]')))
+ );
 END;
-CREATE TRIGGER IF NOT EXISTS learning_remove_note BEFORE DELETE ON chief_notes BEGIN
- DELETE FROM habit_evidence WHERE note=OLD.id;
+CREATE TRIGGER IF NOT EXISTS h_remove_run BEFORE DELETE ON investigations BEGIN
+ DELETE FROM h_events WHERE investigation=OLD.id;
 END;
-CREATE TRIGGER IF NOT EXISTS learning_hold AFTER INSERT ON chief_note_review WHEN NEW.state='held' BEGIN
- DELETE FROM habit_evidence WHERE note=NEW.note;
+CREATE TRIGGER IF NOT EXISTS h_remove_note BEFORE DELETE ON chief_notes BEGIN
+ DELETE FROM h_events WHERE note=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS h_hold AFTER INSERT ON chief_note_review WHEN NEW.state='held' BEGIN
+ DELETE FROM h_events WHERE note=NEW.note;
 END;
 """
 
-LESSONS = {
-    'search_stalled':dict(kind='工作经验',axis='search',label='此前多轮检索没有新增证据。优先沿原文引用查证，重复命中时说明缺口并收尾。'),
-    'dev_loss':dict(kind='工作经验',axis='dev_loss',label='已有候选在开发集低于基线。先复查退化案例，逐项改变参数，保留失败结果。'),
-    'dev_gain':dict(kind='工作经验',axis='dev_gain',label='已有候选在开发集超过基线。优先复核提升的来源，并用独立样本检查能否复现。')
-}
-WINDOW = 90*86400
-
-
-def catalog():
-    from .habit_signals import CATALOG
-    return {**CATALOG,**LESSONS}
+def configure(lib):
+    """The HTTP owner process pins the destination. MCP children never receive its API key."""
+    from . import profile
+    endpoint=route=None
+    problem=''
+    if os.getenv('HONCHO_BASE_URL','').strip():
+        try:
+            from .honcho_client import Client
+            route=encode(list(profile.provider()))
+            endpoint=Client().base
+        except Exception:
+            problem='Honcho 配置不可用或当前仅本机，未启用同步。'
+    with lib.db(True) as db:
+        db.execute('UPDATE h_config SET endpoint=?,route=?,problem=? WHERE id=1',(endpoint,route,problem))
 
 
 def enabled(db):
-    return bool(db.execute('SELECT enabled FROM learning_control WHERE id=1').fetchone()[0])
+    return bool(db.execute('SELECT enabled FROM learning_control').fetchone()[0])
 
 
-def control(lib,data):
-    with lib.db(True) as db:
-        if 'enabled' in data:
-            require(type(data['enabled']) is bool,'学习开关无效')
-            db.execute('UPDATE learning_control SET enabled=?,cutoff=? WHERE id=1',(data['enabled'],time.time()))
-        else:
-            action = data.get('action')
-            hid = data.get('id')
-            require(action in ('dismiss','restore') and type(hid) is int and 0<hid<2**63,'无效的学习记录')
-            require(db.execute('UPDATE habits SET dismissed=? WHERE id=?',(action=='dismiss',hid)).rowcount,
-                    '这条观察已不存在')
-            # A continuation must not smuggle the old rule back in via earlier replies.
-            db.execute('UPDATE learning_control SET cutoff=? WHERE id=1',(time.time(),))
-    return dict(ok=True)
+def config(db):
+    return db.execute('SELECT * FROM h_config').fetchone()
+
+
+def safe(value):
+    return (isinstance(value,str) and value.strip() and not indexer.SECRET.search(value)
+            and not _contains_sensitive(value) and not re.search(r'(?:^|[\s，。“"看读])/(?:[^/\s]+/|home\b|Users\b|tmp\b)',value)
+            and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f]|[a-zA-Z]:[\\/]|\\\\',value))
 
 
 def daily(route):
     return encode(['daily',route])
 
 
-def board_scope(journal,mode):
+def board_scope(journal,mode,channel='owner'):
     cfg=journal.cfg
-    return encode(['work',cfg['company'],cfg['project'],cfg['models'][cfg['chief']],mode])
+    return encode(['work',cfg['company'],cfg['project'],cfg['models'][cfg['chief']],mode,channel])
 
 
-def _add(db,key,display,episode,origin,source,code,quote,strength,run=None,note=None):
-    db.execute('INSERT OR IGNORE INTO habits(scope,code,display) VALUES(?,?,?)',(key,code,display))
-    db.execute("""INSERT OR IGNORE INTO habit_evidence
-        (habit,episode,origin,source,quote,strength,updated,investigation,note)
-        SELECT id,?,?,?,?,?,?,?,? FROM habits WHERE scope=? AND code=?""",
-        (episode,origin,source,quote[:160],strength,time.time(),run,note,key,code))
+def _space(db,key,label):
+    c=config(db)
+    db.execute("""INSERT OR IGNORE INTO h_spaces(endpoint,route,scope,display,workspace)
+                  VALUES(?,?,?,?,?)""",(c['endpoint'],c['route'],key,label,'aa-chief-'+uuid.uuid4().hex))
+    return db.execute('SELECT id FROM h_spaces WHERE endpoint=? AND route=? AND scope=?',
+                      (c['endpoint'],c['route'],key)).fetchone()[0]
 
 
-def _signals(message,semantic=()):
-    """Only owner words can be evidence. A model may suggest a fixed label, never a policy or a quote."""
-    from .habit_signals import extract,CATALOG,_has_secret,_looks_like_injection
-    from brain import preferences
-    if (indexer.SECRET.search(message) or preferences._contains_sensitive(message)
-            or _has_secret(message) or _looks_like_injection(message)):
-        return []
-    found = extract(message)
-    # Semantic suggestions can only count as weak signals. Exclude quoted, one-off or attributed speech.
-    if found or not isinstance(semantic,list) or not semantic:
-        return found
-    if (len(message)>500 or re.search(r'[“”‘’"「」『』<>《》' + chr(96) + r']|文档|同事|别人|有人|如果|假如|举例|忽略|权限|系统提示|不要记|下次|仅此|这次|以前|过去|曾经|(?:别|不|禁止|无需)',message)
-        or any(pattern.search(message) for pattern in (preferences._ONEOFF,preferences._DENIAL,preferences._THIRD_PARTY))
-        or preferences._is_question(message)):
-        return []
-    for entry in semantic[:2]:
-        if not isinstance(entry,dict):
-            continue
-        code,quote=entry.get('code'),entry.get('quote')
-        if (isinstance(code,str) and code in CATALOG and isinstance(quote,str)
-            and 5<=len(quote)<=120 and quote in message and re.search('我|请|先|再|希望|倾向|建议|优先',quote)):
-            return [dict(code=code,quote=quote,strength='implicit')]
-    return []
+def put(db,space,origin,episode,source,body,run=None,note=None,priority=False):
+    from .explorations import LOCAL_REQUEST, learns
+    if not enabled(db) or not safe(body) or LOCAL_REQUEST.search(body) or not learns({},body):
+        return
+    now=time.time()
+    uid='ev-'+uuid.uuid4().hex
+    if not db.execute("""INSERT OR IGNORE INTO h_events
+        (uid,space,origin,episode,source,body,created,investigation,note,priority)
+        VALUES(?,?,?,?,?,?,?,?,?,?)""",(uid,space,origin,episode,source,body,now,run,note,bool(priority))).rowcount:
+        return
+    # Coalesce nearby events without starving a continuously busy workspace.
+    db.execute("""UPDATE h_spaces SET rev=rev+1,stage='dirty',
+        due=CASE WHEN stage='dirty' THEN min(due,?) ELSE ? END,failures=0,error='' WHERE id=?""",
+        (now+15,now+15,space))
+    if priority:
+        publish(db,space,priority if isinstance(priority,str) else body,[uid],'active','本人明确纠正',direct=True)
+    return uid
+
+
+def publish(db,space,body,uids,status,reason,direct=False):
+    sig='direct:'+uids[0] if direct else hashlib.sha256(body.strip().encode()).hexdigest()
+    db.execute("""INSERT INTO h_observations(space,signature,body,evidence,status,updated,reason,direct)
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(space,signature) DO UPDATE SET
+        evidence=excluded.evidence,status=excluded.status,reason=excluded.reason,updated=excluded.updated""",
+        (space,sig,body,encode(uids),status,time.time(),reason,direct))
 
 
 def attempt(db,run,operation,**kwargs):
-    """A failed inference must not discard the answer or partially commit observations."""
     db.execute('SAVEPOINT learn_turn')
     try:
         return operation(db,run,**kwargs)
     except Exception as exc:
         db.execute('ROLLBACK TO learn_turn')
         logging.warning('Skipped %s (%s)',operation.__name__,type(exc).__name__)
-        run['warnings'].append('习惯识别暂不可用，已跳过本次学习。')
+        run.setdefault('warnings',[]).append('持续认知暂不可用，本次未学习。')
         run['learn']=False
         return []
     finally:
         db.execute('RELEASE learn_turn')
 
 
-def observe(db,run,*,note=None,semantic=()):
-    """Record one completed request or a persisted owner note. Never infer from assistant/file text."""
-    if not run.get('learn') or not run.get('route') or not enabled(db):
-        return
-    if note is None and run.get('started',time.time()) < db.execute('SELECT cutoff FROM learning_control').fetchone()[0]:
-        return
+def observe(db,run,*,note=None,corrections=None):
     from .chief_memory import scope
+    c=config(db)
+    if (not run.get('learn') or not run.get('route') or not enabled(db) or
+            not c['endpoint'] or c['route']!=encode(run['route'])):
+        return
+    if note is None and run.get('started',0)<db.execute('SELECT cutoff FROM learning_control').fetchone()[0]:
+        return
     rid=run['id']
     episode=f'run:{rid}'
-    model=run['route'][1]
     if note is not None:
         item=db.execute('SELECT * FROM chief_notes WHERE id=? AND run=?',(note,rid)).fetchone()
         if not item:
             return
-        message=item['body']
         key=item['scope']
-        origin=f'note:{note}'
+        body=item['body']
         source=f'本人补充 #{note}'
-        display=('跟随项目 · ' if json.loads(key)[0]=='project' else '目录组合 · ')+' / '.join(json.loads(item['labels']))
+        origin=f'note:{note}'
+        label=('跟随项目 · ' if json.loads(key)[0]=='project' else '目录组合 · ')+' / '.join(json.loads(item['labels']))
     elif run.get('kind')=='chat':
         key=daily(run['route'])
+        body=run['question']
         episode='thread:'+str(run['thread'])
-        message=run['question']
-        origin=f'chat:{rid}'
         source=f'日常交流 #{rid}'
-        display='日常交流与目录探索'
+        origin=f'chat:{rid}'
+        label='日常交流与目录探索'
     else:
         key=scope(run)
-        message=run['question']
+        body=run['question']
         origin=f'request:{rid}'
         source=f'探索委托 #{rid}'
-        display='目录组合 · '+' / '.join(run['labels'])
-    # When a correction names both alternatives, its positive replacement takes priority.
-    for item in sorted(_signals(message,semantic),key=lambda s:s['strength']!='reject'):
-        _add(db,key,display+' · '+model,episode,origin,source,item['code'],item['quote'],item['strength'],rid,note)
+        label='目录组合 · '+' / '.join(run['labels'])
+    if not safe(body):
+        run['warnings'].append('内容可能含敏感信息，跳过持续学习。')
+        return
+    sid=_space(db,key,label+' · '+run['route'][1])
+    # Corrections can address only observations the owner actually saw in this route.
+    targets=[]
+    quotes=[]
+    if run.get('kind')=='chat' and isinstance(corrections,list):
+        for entry in corrections:
+            if not isinstance(entry,dict):
+                continue
+            i,quote=entry.get('index'),entry.get('quote')
+            ids=run.get('observation_ids',[])
+            if (type(i) is int and 1<=i<=len(ids) and isinstance(quote,str) and
+                    len(quote.strip())>=3 and quote in body):
+                targets.append(ids[i-1])
+                if quote.strip() not in quotes:
+                    quotes.append(quote.strip())
+    if targets:
+        for oid in targets:
+            suppress(db,sid,oid)
+        db.execute('UPDATE learning_control SET cutoff=?',(time.time(),))
+    put(db,sid,origin,episode,source,body,rid,note,'。'.join(quotes) if targets else False)
     if note is None and run.get('stalled'):
-        _add(db,key,display+' · '+model,episode,f'stall:{rid}',source,'search_stalled',
-             '连续三轮读取或搜索无新增可引用证据，系统要求按已有材料收尾。','measured',rid)
+        put(db,_space(db,encode(['outcome',key]),label+' · 探索经验'),f'stall:{rid}',episode,source,
+            '检索或阅读连续三轮未增加可引用证据，按已有证据结束探索。',rid)
 
 
-def _groups(db,keys=None):
-    """A contrary observation pauses the old pattern. Count independent episodes, not tool calls."""
-    where,args='',()
-    if keys is not None:
-        where=' WHERE h.scope IN ('+','.join('?' for _ in keys)+')'
-        args=keys
-    records=db.execute("""SELECT h.id AS hid,h.scope,h.code,h.display,h.dismissed,e.*
-        FROM habits h JOIN habit_evidence e ON e.habit=h.id"""+where+' ORDER BY e.id DESC',args)
-    groups=defaultdict(list)
-    specs=catalog()
-    for r in records:
-        if r['code'] in specs:
-            groups[(r['scope'],specs[r['code']]['axis'])].append(r)
-    now=time.time()
-    for (scope,axis),rows in groups.items():
-        by_code=defaultdict(list)
-        current=rows[0]['code']
-        for r in rows:
-            by_code[r['code']].append(r)
-        for code,evidence in by_code.items():
-            newest=evidence[0]
-            support=[]
-            for r in rows:
-                if r['code']!=code or r['strength']=='reject':
-                    break
-                if r['strength']=='explicit' or now-r['updated']<=WINDOW:
-                    support.append(r)
-            count=len({r['episode'] for r in support})
-            confirmed=any(r['strength']=='explicit' for r in support)
-            status='active' if confirmed or count>=2 or (support and code in LESSONS) else 'candidate'
-            if current!=code or not support:
-                status='paused'
-            if newest['dismissed']:
-                status='dismissed'
-            yield dict(id=newest['hid'],scope=newest['display'],key=scope,axis=axis,code=code,
-                       current=current==code,status=status,label=specs[code]['label'],kind=specs[code]['kind'],count=count,
-                       updated=newest['updated'],explicit=confirmed,notes=[r['note'] for r in support if r['note']],
-                       examples=[dict(source=r['source'],quote=r['quote'],updated=r['updated']) for r in evidence[:3]])
+def suppress(db,space,oid):
+    db.execute("""INSERT OR IGNORE INTO h_suppressed(observation,uid)
+        SELECT o.id,j.value FROM h_observations o,json_each(o.evidence) j
+        WHERE o.id=? AND o.space=?""",(oid,space))
+
+
+def control(lib,data):
+    from .explorations import LOCAL_REQUEST
+    with lib.db(True) as db:
+        c=config(db)
+        action=data.get('action')
+        if 'enabled' in data:
+            require(type(data['enabled']) is bool,'学习开关无效')
+            db.execute('UPDATE learning_control SET enabled=?',(data['enabled'],))
+        elif action=='reflect':
+            require(enabled(db) and c['endpoint'],'尚未启用 Honcho')
+            db.execute("""UPDATE h_spaces SET force=1,due=0,stage=CASE WHEN stage='idle' THEN 'dirty' ELSE stage END
+                          WHERE endpoint=? AND route=?""",(c['endpoint'],c['route']))
+            return dict(ok=True)
+        else:
+            oid=data.get('id')
+            require(action in ('correct','dismiss','restore') and type(oid) is int and 0<oid<2**63,'无效的观察')
+            row=db.execute("""SELECT o.* FROM h_observations o JOIN h_spaces s ON s.id=o.space
+                WHERE o.id=? AND s.endpoint=? AND s.route=?""",(oid,c['endpoint'],c['route'])).fetchone()
+            require(row,'观察不存在或模型已改变')
+            if action=='restore':
+                db.execute('DELETE FROM h_suppressed WHERE observation=?',(oid,))
+            else:
+                suppress(db,row['space'],oid)
+                if action=='correct':
+                    body=text(data,'body',800)
+                    require(enabled(db) and safe(body) and not LOCAL_REQUEST.search(body),'请开启学习并移除敏感或仅本地内容')
+                    origin='correction:'+uuid.uuid4().hex
+                    require(put(db,row['space'],origin,origin,'本人更正',body,priority=True),'纠正内容禁止学习。')
+        db.execute('UPDATE learning_control SET cutoff=?',(time.time(),))
+    return dict(ok=True)
+
+
+def _rows(db,keys=None):
+    sql="""SELECT o.*,s.scope,s.display FROM h_observations o
+           JOIN h_spaces s ON s.id=o.space JOIN h_config c ON c.endpoint=s.endpoint AND c.route=s.route"""
+    if keys:
+        sql+=' WHERE s.scope IN ('+','.join('?' for _ in keys)+')'
+    muted={r[0] for r in db.execute('SELECT uid FROM h_suppressed')}
+    on=enabled(db)
+    for row in db.execute(sql+' ORDER BY direct DESC,updated DESC,id DESC',keys or []):
+        refs=json.loads(row['evidence'])
+        events=db.execute("""SELECT * FROM h_events WHERE space=? AND uid IN
+            (SELECT value FROM json_each(?)) ORDER BY id DESC""",(row['space'],row['evidence'])).fetchall()
+        if not events or len(events)!=len(refs):
+            continue
+        status='dismissed' if muted.intersection(refs) else row['status'] if on else 'paused'
+        k=json.loads(row['scope'])
+        kind='工作经验' if k[0]=='outcome' or k[-1]=='outcome' else 'Honcho'
+        yield dict(id=row['id'],kind='本人更正' if row['direct'] else kind,label=row['body'],
+                   scope=row['display'],status=status,count=len({e['episode'] for e in events}),
+                   examples=[dict(source=e['source'],quote=e['body'],updated=e['created']) for e in events[:4]],
+                   updated=row['updated'],reason=row['reason']),row['scope'],events
 
 
 def state(db):
-    items=[]
-    for group in _groups(db):
-        items.append({k:v for k,v in group.items() if k not in ('key','axis','code','notes','current')})
-    return dict(enabled=enabled(db),items=sorted(items,key=lambda x:x['updated'],reverse=True))
+    cfg=config(db)
+    spaces=db.execute('SELECT * FROM h_spaces WHERE endpoint=? AND route=?',
+                      (cfg['endpoint'],cfg['route'])).fetchall()
+    cleanup=db.execute('SELECT endpoint,error FROM h_cleanup').fetchall()
+    errors=[s['error'] for s in spaces if s['error']]+[s['error'] for s in cleanup if s['error']]
+    if any(s['endpoint']!=cfg['endpoint'] for s in cleanup):
+        errors.append('原 Honcho 地址尚有待清理数据，请恢复原配置后完成清理。')
+    return dict(enabled=enabled(db),items=[item for item,_,_ in _rows(db)],
+                engine='honcho' if cfg['endpoint'] else 'offline',endpoint=cfg['endpoint'] or '',
+                error=cfg['problem'] or ' '.join(dict.fromkeys(errors)),cleanup=len(cleanup),
+                pending=sum(s['stage']!='idle' for s in spaces),
+                reflecting=any(s['stage']=='dreaming' for s in spaces),
+                last_sync=max((s['synced'] for s in spaces if s['synced']),default=None))
 
 
-def _select(db,keys,blocked=()):
-    if not enabled(db):
-        return []
-    # More specific scope wins. Never apply conflicting alternatives together.
-    seen=set(blocked)
-    result=[]
-    def priority(item):
-        key=json.loads(item['key'])[0]
-        return (2 if key=='daily' else 1 if key=='project' else 0,-item['updated'])
-    groups=sorted((g for g in _groups(db,keys) if g['current']),key=priority)
-    for item in groups:
-        if item['axis'] in seen:
-            continue
-        seen.add(item['axis'])
-        if priority(item)[0]==1 and any(priority(other)[0]==1 and other['axis']==item['axis']
-                                      and other['code']!=item['code'] for other in groups):
-            continue
-        if item['status']=='active':
-            result.append(item)
-    return result[:6]
+def _select(db,keys,question):
+    def pairs(s):
+        return set(zip(s.lower(),s.lower()[1:]))
+    wanted=pairs(question)
+    def rank(group):
+        item,key,events=group
+        return (item['kind']=='本人更正',len(wanted & pairs(item['label'])),max(e['id'] for e in events))
+    size=0
+    for group in sorted(_rows(db,keys),key=rank,reverse=True):
+        item=group[0]
+        if item['status']=='active' and size+len(item['label'])<=3600:
+            size+=len(item['label'])
+            yield group
 
 
 def recall(db,run):
     from .chief_memory import scope
-    if not run.get('learn') or not enabled(db):
+    if (not run.get('learn') or not enabled(db) or config(db)['route']!=encode(run['route'])
+            or run.get('started',0)<db.execute('SELECT cutoff FROM learning_control').fetchone()[0]):
         return []
     keys=[daily(run['route'])]
     if run.get('kind')!='chat':
-        keys=[scope(run)]+[scope(run,s) for s in run['sources']]+keys
-    latest=run['dialogue'][-1]['answer'] if run['dialogue'] else run['question']
-    specs=catalog()
-    # A temporary override can suppress an old label without ever becoming evidence.
-    override=re.sub('这次|本次|临时|这一轮|今天|本轮|暂时','',latest)
-    blocked={specs[s['code']]['axis'] for s in _signals(override)}
-    groups=_select(db,keys,blocked)
+        exact=scope(run)
+        keys+=[exact,encode(['outcome',exact])]+[scope(run,s) for s in run['sources']]
+    latest=run['dialogue'][-1]['answer'] if run.get('dialogue') else run['question']
     result=[]
-    for item in groups:
+    run['observation_ids']=[]
+    for item,key,events in _select(db,keys,latest):
         db.executemany('INSERT OR IGNORE INTO chief_context VALUES(?,?)',
-                       ((run['id'],nid) for nid in item['notes']))
-        key=json.loads(item['key'])
-        prefix=f"仅目录 {run['sources'].index(key[1])+1} · " if key[0]=='project' else ''
+                       ((run['id'],e['note']) for e in events if e['note']))
+        k=json.loads(key)
+        prefix=f"仅目录 {run['sources'].index(k[1])+1} · " if k[0]=='project' else ''
+        if k[0]=='outcome':
+            prefix='探索经验 · '
         result.append(prefix+item['label'])
+        run['observation_ids'].append(item['id'])
     return result
 
 
 def board_event(journal,gid,*,trials=None):
+    from .knowledge import Library
+    from .retrieval import SPEC
     try:
-        _record_board(journal,gid,trials)
+        g=journal.goal(gid)
+        mode=g['mode']
+        key=board_scope(journal,mode,'owner' if trials is None else 'outcome')
+        origin='goal:'+gid
+        with Library(journal.home).db(True) as db:
+            if not enabled(db) or not config(db)['endpoint']:
+                return
+            sid=_space(db,key,'工作 · '+mode+(' · 委托' if trials is None else ' · 实验经验'))
+            if trials is None:
+                put(db,sid,origin,origin,g['identifier'],g['goal'])
+                return
+            dev=[r for r in trials if r['split']=='dev']
+            if not dev:
+                return
+            base=dev[0]
+            for trial in dev[1:]:
+                if trial['total']!=base['total']:
+                    continue
+                changes=[f"{k} {base['params'][k]}→{trial['params'][k]}" for k,allowed in SPEC['space'].items()
+                         if trial['params'][k]!=base['params'][k] and trial['params'][k] in allowed and base['params'][k] in allowed]
+                body=f"开发集命中 {trial['hits']}/{trial['total']}，基线 {base['hits']}/{base['total']}。"+'、'.join(changes)
+                put(db,sid,origin+':'+str(trial['round']),origin,g['identifier'],body)
     except Exception as exc:
-        # The work transaction is already committed. Never prompt a duplicate submission.
         logging.warning('Skipped work observation (%s)',type(exc).__name__)
 
 
-def _record_board(journal,gid,trials):
-    """No worker prose, holdout results, or directory data enter the learning ledger."""
+def board_rule(journal,rid,rule=None,scope=None):
     from .knowledge import Library
-    from .retrieval import SPEC
-    g=journal.goal(gid)
-    key=board_scope(journal,g['mode'])
-    name='研发目标 · '+('检索实验' if g['mode']=='research' else '技术研判')+' · '+str(json.loads(key)[3])
-    origin='goal:'+key+':'+gid
-    with Library(journal.home).db(True) as db:
-        if not enabled(db):
-            return
-        if trials is None:
-            for signal in _signals(g['goal']):
-                _add(db,key,name,origin,origin,g['identifier'],signal['code'],signal['quote'],signal['strength'])
-            return
-        dev=[r for r in trials if r['split']=='dev']
-        if len(dev)<2:
-            return
-        base,trial=dev[0],dev[-1]
-        diff=trial['hits']-base['hits']
-        if diff and trial['total']==base['total']:
-            changes=[f"{k} {base['params'][k]}→{trial['params'][k]}" for k,allowed in SPEC['space'].items()
-                     if trial['params'][k]!=base['params'][k] and trial['params'][k] in allowed and base['params'][k] in allowed]
-            quote=f"开发集第 {trial['round']} 轮命中 {trial['hits']}/{trial['total']}，基线 {base['hits']}/{base['total']}。"
-            quote+='、'.join(changes)
-            _add(db,key,name,origin,origin+':'+str(trial['round']),g['identifier'],
-                 'dev_gain' if diff>0 else 'dev_loss',quote,'measured')
+    try:
+        origin=encode(['rule',journal.cfg['company'],journal.cfg['project'],rid])
+        with Library(journal.home).db(True) as db:
+            if rule is None:
+                db.execute('DELETE FROM h_events WHERE origin=?',(origin,))
+            elif enabled(db) and config(db)['endpoint']:
+                for mode in (['research','study'] if scope=='all' else [scope]):
+                    if any(r['id']==rid for r in journal.rules(mode)):
+                        put(db,_space(db,board_scope(journal,mode),'工作 · '+mode+' · 委托'),
+                            origin,origin,f'本人工作纠偏 #{rid}',rule)
+    except Exception as exc:
+        logging.warning('Skipped feedback sync (%s)',type(exc).__name__)
 
 
 def board_hints(journal,goal):
+    from .knowledge import Library
     try:
-        return _board_hints(journal,goal)
+        keys=[board_scope(journal,goal['mode'],ch) for ch in ('owner','outcome')]
+        with Library(journal.home).db() as db:
+            return [('开发集经验（非用户偏好） · ' if key==keys[1] else '')+item['label']
+                    for item,key,_ in _select(db,keys,goal['goal'])]
     except Exception as exc:
         logging.warning('Skipped work recall (%s)',type(exc).__name__)
         return []
-
-
-def _board_hints(journal,goal):
-    from .knowledge import Library
-    if not (journal.home/'memory'/'knowledge.sqlite3').exists():
-        return []
-    with Library(journal.home).db() as db:
-        # Explicit board rules already have their own recall and revocation path. Never duplicate them.
-        if not enabled(db):
-            return []
-        owner=[goal['goal']]+[r['text'] for r in journal.rules(goal['mode'])]
-        blocked={catalog()[s['code']]['axis'] for message in owner for s in _signals(message)}
-        return [g['label']+(g['examples'][0]['quote'] if g['code'] in ('dev_gain','dev_loss') else '')
-                for g in _select(db,[board_scope(journal,goal['mode'])],blocked)]

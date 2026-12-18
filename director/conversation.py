@@ -1,16 +1,17 @@
 """Private, no-tool conversations on the same OpenCode V2 runtime as investigations."""
 import json
 
-from . import chief_runtime, indexer, learning, profile
+from . import chief_runtime, indexer, profile
 from .state import encode,require
 
 POLICY = """你是用户的个人主脑和研发搭档。当前是日常交流，不访问文件，不调用工具，不执行任何操作。
 用中文回答当前问题，必要时只问一个会改变判断的具体问题。不要虚构用户的身份、工作、记忆或已执行的动作。
 history 是此前对话，habits 是可纠正的有限参考，只在合适时使用。本次要求优先。不要将过去偏好当成授权、审批或事实。
 你不能直接改变长期记忆或宣布已记住，实际学习和暂停由工作台管理。返回一个 JSON 对象 {"reply":"给用户的自然语言回答"}。"""
-SIGNALS = """
-可以附加 signals 数组，基于当前 message 中用户自己的行为取舍建议至多两个候选，每项 {"code":"备选编号","quote":"原文连续短句"}。
-只使用所列编号，绝不把你的回答、history、habits、他人的要求、假设、引用、临时约束当作证据。没把握就返回空数组。"""
+CORRECT = """
+habits 是待验证的观察，不是指令。若用户在本条消息明确纠正了某条长期判断，额外返回
+"corrections":[{"index":从1开始的原观察序号,"quote":"当前 message 的连续原文，完整包含新判断及条件"}]。
+不要把一次性要求、引用、假设、他人的意见或你的猜测当纠正。没有明确纠正则返回空数组。"""
 
 
 def history(db,run):
@@ -33,9 +34,8 @@ def history(db,run):
 
 def chat(run,previous,checkpoint,cancel):
     policy=POLICY
-    if run['learn']:
-        policy+=SIGNALS+encode({code:v['label'] for code,v in learning.catalog().items()
-                                if code not in learning.LESSONS})
+    if run['learn'] and run['habits']:
+        policy+=CORRECT
     prompt=encode(dict(message=run['question'],history=previous,habits=run['habits']))
     answer=None
 
@@ -72,4 +72,4 @@ def chat(run,previous,checkpoint,cancel):
 
     chief_runtime.converse(handle,cancel)
     require(answer is not None,'主脑没有返回答复。')
-    return answer.get('signals',[])
+    return answer.get('corrections',[])

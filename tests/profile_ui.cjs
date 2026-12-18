@@ -15,7 +15,15 @@ import json,sys,os
 from pathlib import Path
 from director.__main__ import create
 import director.profile as profile
-from director import chief_runtime
+from director import chief_runtime,learning
+os.environ['HONCHO_BASE_URL']='http://127.0.0.1:1'
+observe=learning.observe
+def simulate_review(db,run,**kwargs):
+    observe(db,run,**kwargs)
+    if run.get('kind')=='chat' and '结论' in run['question']:
+        event=db.execute("SELECT * FROM h_events WHERE investigation=?",(run['id'],)).fetchone()
+        learning.publish(db,event['space'],'先给结论',[event['uid']],'active','fixture')
+learning.observe=simulate_review
 os.environ.update(PROFILE_BASE_URL='http://127.0.0.1:1/v1',PROFILE_MODEL='ui-fixture',PROFILE_LOCAL_ONLY='0')
 def fake(payload,*args,**kwargs):
     request=json.loads(payload)

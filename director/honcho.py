@@ -79,7 +79,7 @@ class Experiment:
         return page['items']
 
 
-def supported(rows,messages):
+def supported(rows,messages,*,include_facts=False):
     """Resolve every branch to this run's owner messages. Structure is not semantic proof."""
     by_id={r['id']:r for r in rows}
     if len(by_id)!=len(rows):
@@ -103,8 +103,8 @@ def supported(rows,messages):
         return resolved[cid]
     results=[]
     for r in rows:
-        if r['level']=='inductive':
+        if include_facts or r['level']=='inductive':
             refs=resolve(r['id'],set())
-            if len(refs)>=2:
+            if len(refs)>=(1 if include_facts else 2):
                 results.append(dict(id=r['id'],events=sorted(refs),content=r['content']))
     return results

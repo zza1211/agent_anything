@@ -337,10 +337,10 @@ class Explorations:
                     run['learn']=run['learn'] and learning.enabled(db)
                     run['habits']=learning.attempt(db,run,learning.recall)
                     previous=conversation.history(db,run) if run['learn'] else []
-                signals=conversation.chat(run,previous,self._checkpoint,event)
+                corrections=conversation.chat(run,previous,self._checkpoint,event)
                 with self.lib.db(True) as db:
                     require(get_run(db,run['id'])['status']=='running','已停止')
-                    learning.attempt(db,run,learning.observe,semantic=signals)
+                    learning.attempt(db,run,learning.observe,corrections=corrections)
                     run['progress']='已回复'
                     store(db,run,'done')
                 return

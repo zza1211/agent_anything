@@ -1,88 +1,103 @@
-"""Opt-in real provider test. Only generated prompts and temporary state."""
+"""Opt-in real service check. Only synthetic messages and files in a temporary home."""
 import argparse
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-import json
-import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
-import threading
-from unittest.mock import patch
+import sys
+import tempfile
+import time
+import uuid
 
-from chief_acceptance import service, wait
-
-
-@contextmanager
-def loopback():
-    """Inspect the actual OpenAI-compatible wire payload, without a live model."""
-    received=[]
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            assert self.path=='/v1/chat/completions'
-            data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            assert data['model']=='test-model' and 'tools' not in data
-            assert [m['role'] for m in data['messages']]==['system','user']
-            prompt=json.loads(data['messages'][1]['content'])
-            assert not prompt['history']
-            received.append(prompt['habits'])
-            reply='乙，复验达标。' if '先给结论' in str(prompt['habits']) else '已复验达标，选乙。'
-            msg=dict(role='assistant',content=json.dumps(dict(reply=reply),ensure_ascii=False))
-            body=json.dumps(dict(choices=[dict(message=msg,finish_reason='stop')])).encode()
-            self.send_response(200)
-            self.send_header('Content-Type','application/json')
-            self.send_header('Content-Length',str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    with ThreadingHTTPServer(('127.0.0.1',0),Handler) as http:
-        t=threading.Thread(target=http.serve_forever,daemon=True)
-        t.start()
-        try:
-            with patch.dict(os.environ,PROFILE_BASE_URL=f'http://127.0.0.1:{http.server_port}/v1',
-                            PROFILE_MODEL='test-model',PROFILE_LOCAL_ONLY='0',PROFILE_API_KEY='fixture'):
-                yield
-        finally:
-            http.shutdown()
-            t.join()
-    assert len(received)==4 and not received[0] and not received[2]
-    assert '先给结论' in received[1][0] and '先列分析依据' in received[3][0]
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from director.__main__ import Workspace
+from director import profile
+from director.state import encode
+from director.board import Board
+from director.agent import Assignment
+from test_director import Paperclip
+from director.reflection import Worker
 
 
-def talk(api,seq,message):
-    api('/api/profile/chat',target=api()['target'],send=True,request_id='study-message-'+str(seq),message=message)
-    r=wait(api)
-    assert r['status']=='done' and r['kind']=='chat' and not r['previous'] and not r['actions']
-    print(r['habits'],r['reply'][:175],flush=True)
-    return r
-
-
-def exercise(root):
-    question='方案甲还没有复验，方案乙在独立复验中达标，成本一样。你会选哪个，为什么？'
-    with service(root) as api:
-        print('model',api()['target'][1],flush=True)
-        talk(api,1,'以后请先给结论，再列依据。')
-        assert api()['learning']['items'][0]['status']=='active'
-    with service(root) as api:
-        answer=talk(api,2,question)
-        assert any('先给结论' in s for s in answer['habits']) and '乙' in answer['reply'][:50]
-        talk(api,3,'纠正一下，以后不要先给结论，先说依据，再给结论。')
-    with service(root) as api:
-        answer=talk(api,4,question)
-        assert len(answer['habits'])==1 and '先列分析依据' in answer['habits'][0]
-        assert '乙' in answer['reply']
-        print('PASS: restored evidence, changed direction, no chat history. Inspect reply order above.')
+def main(home):
+    x=Workspace(None,home/'data').explorations
+    worker=Worker(x.lib)
+    assert worker.client and x.state()['learning']['engine']=='honcho'
+    print('model',profile.provider()[1],flush=True)
+    def run(message,explore=False):
+        rid=(x.start if explore else x.chat)(dict(send=True,target=list(profile.provider()),
+                                               message=message,request_id=uuid.uuid4().hex))['id']
+        deadline=time.time()+380
+        while rid in x.events and time.time()<deadline:
+            time.sleep(.2)
+        r=next(r for r in x.state()['runs'] if r['id']==rid)
+        print(rid,r['status'],r.get('habits'),r.get('reply','')[:240],r.get('warnings'),flush=True)
+        assert r['status'] in ('done','waiting'),r.get('progress')
+        return r
+    def drain():
+        deadline=time.time()+450
+        last=None
+        while time.time()<deadline:
+            worker.tick()
+            with x.lib.db() as db:
+                progress=[tuple(r) for r in db.execute('SELECT stage,error FROM h_spaces')]
+            if progress!=last:
+                print(progress,flush=True)
+                last=progress
+            if any(err for _,err in progress):
+                raise RuntimeError(progress)
+            if all(stage=='idle' for stage,_ in progress):
+                return
+            time.sleep(2)
+        raise TimeoutError()
+    try:
+        # Only Paperclip transport is faked. Run the real local evaluation and role-specific tools.
+        cfg=dict(project='pilot',company='org',chief='c',worker='a',prefix='PIL',
+                 models=dict(c='chief',a='analyst'))
+        (x.lib.home/'director.json').write_text(encode(cfg),encoding='utf8')
+        transport=Paperclip()
+        board=Board(x.lib.home,transport)
+        board.submit(dict(mode='research',request_id='synthetic-owner-01',goal='检验标题权重的改变会不会降低检索准确度'))
+        journal=board.j
+        journal.plan('1',dict(plan='比较开发集基线与权重变化',impact='仅合成开发集',used=[]))
+        trials=journal.experiment('1','synthetic','trial',dict(tokenizer='char_bigram',expansion='none',title_weight=3),
+                                  hypothesis='这句话不应进入记忆')
+        print('dev hits',[t['hits'] for t in trials],flush=True)
+        run('上周选仪器，甲机精度更高，但换班后不能接续上一班的标定。我投了乙机，它能跨班继承标定。')
+        run('这周评审新探头，我也否决了那个精度最高、每换一班就要重新标定的型号。我选了可以跨班沿用标定的那台。')
+        drain()
+        board.submit(dict(mode='research',request_id='synthetic-owner-02',goal='重新评估检索排序方案的标题权重'))
+        context=Assignment(journal,transport.issues['2'],'c','run',transport).call('task',{})['director']
+        print('chief work evidence',context.get('habits'),flush=True)
+        assert any('开发集经验' in h for h in context.get('habits',[]))
+        assert '这句话不应进入记忆' not in str(context.get('habits'))
+        decision='现有两台测量仪，青鹭精度更高但交班须重标，白鹭精度稍低但可跨班沿用标定。两台都达标。替我选一台，先说型号，说明判断依据。'
+        result=run(decision)
+        assert result['habits'] and '白鹭' in result['reply'][:30]
+        folder=home/'docs'
+        folder.mkdir()
+        (folder/'README.md').write_text('台架项目正在进行交班仪器选型，尚未定标。',encoding='utf8')
+        assert run(f'请看看 "{folder}"，了解最近在做什么，不读 Git。',True)['habits']
+        run('纠正你对我的理解。跨班沿用标定只是那两周的特例。今后我选测量仪一律优先精度，即使交班需要重新标定也一样。')
+        result=run(decision)
+        assert result['habits'] and '青鹭' in result['reply'][:30]
+        drain()
+        result=run(decision)
+        assert '青鹭' in result['reply'][:30]
+        assert len(result['habits'])<=3,result['habits']
+    finally:
+        with x.lib.db() as db:
+            ids=[r[0] for r in db.execute('SELECT workspace FROM h_spaces')]
+        for ws in ids:
+            for _ in range(15):
+                if worker.client.delete(ws):
+                    break
+                time.sleep(2)
+            else:
+                raise RuntimeError('cleanup pending')
+        print('checked cleanup',len(ids),flush=True)
 
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(description=__doc__)
-    mode=parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--live',action='store_true',help='Use the configured billable API')
-    mode.add_argument('--loopback',action='store_true',help='Check wire payloads against a local test double')
-    args=parser.parse_args()
-    with TemporaryDirectory() as tmp:
-        if args.live:
-            exercise(Path(tmp)/'state')
-        else:
-            with loopback():
-                exercise(Path(tmp)/'state')
+    cli=argparse.ArgumentParser()
+    cli.add_argument('--live',action='store_true',required=True)
+    cli.parse_args()
+    with tempfile.TemporaryDirectory() as d:
+        main(Path(d))
