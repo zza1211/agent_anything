@@ -2,13 +2,41 @@
 (()=>{
   const host=$('investigations'), launch=$('launch'), offline=$('offline'), field=$('instruction');
   const destination=$('destination'), runtimeNote=$('runtime-note');
-  const drafts=new Map(), STORE='director.explore.drafts.v1';
+  const headline=$('headline'), commissionIntro=$('commission-intro');
+  const offlineOption=$('offline-option'), noLearn=$('no-learn'), learnHint=$('learn-hint');
+  const modeButtons=Array.from(document.querySelectorAll('.mode-switch [data-mode]'));
+  const chatContextRow=$('chat-context-row'), chatContext=$('chat-context'), newChatButton=$('new-chat');
+  const exploreHelp=$('explore-help'), chatHelp=$('chat-help');
+  const learningSection=$('learning'), learningToggle=$('learning-toggle'), learningList=$('learning-list');
+  const learningSummary=$('learning-summary'), learningNote=$('learning-note');
+  const drafts=new Map(), instructions={explore:'',chat:''}, STORE='director.explore.drafts.v1';
   const statusLabels={running:'探索中',waiting:'等你回复',done:'已完成',failed:'未完成',
     cancelled:'已停止',stale:'依据已变',interrupted:'已中断'};
+  const chatStatusLabels={running:'思考中',waiting:'等待回复',done:'已完成',failed:'未完成',
+    cancelled:'已停止',interrupted:'已中断'};
+  const learningStatusLabels={active:'正在参考',candidate:'候选观察中',paused:'已暂停',dismissed:'已忽略'};
+  const COPY={
+    explore:{
+      headline:'最近的工作，从哪里看起？',
+      intro:'把多个目录和想了解的事写在同一句话里，就能一起交给主脑。我会自己找线索、核对进展，有疑问再来问你。',
+      placeholder:'看看 D:\\工作\\项目甲 和 D:\\工作\\项目乙，了解我最近在推进什么、两边有什么关联；不读 Git。',
+      aria:'告诉主脑要探索哪些目录'
+    },
+    chat:{
+      headline:'想聊点什么，随时说说。',
+      intro:'不用指定目录。把最近在想的、拿不准的事写下来。想纠正上一句，直接接着说就好。',
+      placeholder:'例如：帮我理一理今天最该先推进的事。',
+      aria:'写下想聊的内容'
+    }
+  };
   let snapshot, last='', pollTimer, request=0, attempt=null, sending=false;
+  let mode='explore', learningBusy=false, learningKey='';
+  const pendingChatIds=new Set(), knownChatStatus=new Map(), chatContinuations=new Map();
+  const priorLearningStatus=new Map();
 
   const arr=value=>Array.isArray(value)?value:[];
   const str=value=>value==null?'':String(value);
+  const idKey=value=>value===undefined||value===null?'':String(value);
   function normalize(raw){
     raw=raw&&typeof raw==='object'?raw:{};
     const nested=raw.exploration&&typeof raw.exploration==='object'?raw.exploration:
@@ -22,20 +50,26 @@
   }
 
   function flushDrafts(){
+    instructions[mode]=field.value;
     try{
       const saved=Object.fromEntries(drafts);
-      saved.__instruction=field.value;
+      saved.__mode=mode;
+      saved.__instruction=instructions.explore;
+      saved.__instructionChat=instructions.chat;
       sessionStorage.setItem(STORE,JSON.stringify(saved));
     }catch{}
   }
   function loadDrafts(){
     try{
       const saved=JSON.parse(sessionStorage.getItem(STORE)||'{}');
-      if(!saved||typeof saved!=='object')return;
+      if(!saved||typeof saved!=='object'||Array.isArray(saved))return;
+      instructions.explore=typeof saved.__instruction==='string'?saved.__instruction:'';
+      instructions.chat=typeof saved.__instructionChat==='string'?saved.__instructionChat:'';
+      mode=saved.__mode==='chat'?'chat':'explore';
+      field.value=instructions[mode];
       for(const [key,value] of Object.entries(saved)){
-        if(key==='__instruction'){
-          if(typeof value==='string'&&!field.value)field.value=value;
-        }else drafts.set(key,value);
+        if(key==='__mode'||key==='__instruction'||key==='__instructionChat')continue;
+        drafts.set(key,value);
       }
     }catch{}
   }
@@ -73,6 +107,35 @@
   host.addEventListener('change',event=>storeNodeDraft(event.target));
   field.addEventListener('input',flushDrafts);
 
+  function applyModeUI(){
+    const copy=COPY[mode]||COPY.explore;
+    if(headline)headline.textContent=copy.headline;
+    if(commissionIntro)commissionIntro.textContent=copy.intro;
+    field.placeholder=copy.placeholder;
+    field.setAttribute('aria-label',copy.aria);
+    modeButtons.forEach(btn=>{
+      const on=btn.dataset.mode===mode;
+      btn.classList.toggle('active',on);
+      btn.setAttribute('aria-pressed',on?'true':'false');
+      btn.disabled=!!sending;
+    });
+    if(offlineOption)offlineOption.hidden=mode==='chat';
+    if(exploreHelp)exploreHelp.hidden=mode==='chat';
+    if(chatHelp)chatHelp.hidden=mode!=='chat';
+    if(chatContextRow)chatContextRow.hidden=mode!=='chat';
+    updateChatContext();
+  }
+  function switchMode(next){
+    if(next===mode||sending||(next!=='explore'&&next!=='chat'))return;
+    flushDrafts();
+    mode=next;
+    field.value=instructions[mode];
+    applyModeUI();
+    renderRoute();
+    flushDrafts();
+    field.focus?.();
+  }
+
   function v2State(){return !!snapshot&&snapshot.runtime==='opencode-v2';}
   function runtimeError(){return v2State()?str(snapshot.runtime_error).trim():'';}
   function modelAvailable(){
@@ -80,6 +143,7 @@
     if(!v2State())return !!snapshot.target;
     return typeof snapshot.ready==='boolean'?snapshot.ready:!!snapshot.target;
   }
+  function chatAvailable(){return !!snapshot&&!!snapshot.target&&snapshot.ready===true;}
   function targetLabel(target){
     if(Array.isArray(target))return target.length>1?str(target[1])+' · '+str(target[0]):str(target[0]);
     if(target&&typeof target==='object')return str(target.name||target.model||'已配置模型');
@@ -89,28 +153,133 @@
     if(Array.isArray(route))return str(route[0]);
     return targetLabel(route);
   }
+  function targetKey(target){
+    try{
+      const key=JSON.stringify(target);
+      return key===undefined?'':key;
+    }catch{return '';}
+  }
+  function sameTarget(a,b){return targetKey(a)===targetKey(b);}
+  function sameId(a,b){return a!==undefined&&a!==null&&b!==undefined&&b!==null&&String(a)===String(b);}
+  function chatRunTarget(run){
+    if(!run||typeof run!=='object')return null;
+    if(run.target!==undefined&&run.target!==null)return run.target;
+    if(run.route!==undefined&&run.route!==null)return run.route;
+    if(Object.prototype.hasOwnProperty.call(run,'target'))return run.target;
+    if(Object.prototype.hasOwnProperty.call(run,'route'))return run.route;
+    return snapshot?snapshot.target:null;
+  }
+  function previousChat(){
+    if(!snapshot||!snapshot.target)return null;
+    const key=targetKey(snapshot.target);
+    if(!chatContinuations.has(key))return null;
+    const id=chatContinuations.get(key);
+    const run=arr(snapshot.runs).find(r=>r&&r.kind==='chat'&&sameId(r.id,id));
+    if(!run||run.status!=='done'||run.learn===false||!sameTarget(chatRunTarget(run),snapshot.target)){
+      chatContinuations.delete(key);
+      return null;
+    }
+    return id;
+  }
+  function updateChatContext(){
+    if(!chatContextRow||!chatContext||!newChatButton)return;
+    if(mode!=='chat'){chatContextRow.hidden=true;return;}
+    chatContextRow.hidden=false;
+    const previous=previousChat();
+    const chatRunning=!!snapshot&&arr(snapshot.runs).some(r=>r&&r.kind==='chat'&&r.status==='running');
+    chatContext.textContent=previous===null?'新对话':'接续刚才的对话';
+    newChatButton.disabled=!!sending||chatRunning||previous===null;
+  }
+  function syncChatProgress(runs){
+    const list=arr(runs).filter(r=>r&&r.kind==='chat');
+    const completed=[];
+    for(const run of list){
+      const key=idKey(run.id);
+      if(!key)continue;
+      const previousStatus=knownChatStatus.get(key);
+      if(run.status==='done'&&(pendingChatIds.has(key)||
+          (previousStatus!==undefined&&previousStatus!=='done')))completed.push(run);
+    }
+    const latest=new Map();
+    for(const run of completed){
+      pendingChatIds.delete(idKey(run.id));
+      const target=chatRunTarget(run);
+      const key=targetKey(target);
+      if(!key)continue;
+      const existing=latest.get(key);
+      if(!existing||(Number(run.updated)||0)>(Number(existing.updated)||0))latest.set(key,run);
+    }
+    for(const [key,run] of latest)chatContinuations.set(key,run.id);
+    for(const run of list){
+      const key=idKey(run.id);
+      if(pendingChatIds.has(key)&&['failed','cancelled','interrupted'].includes(run.status))pendingChatIds.delete(key);
+    }
+    knownChatStatus.clear();
+    for(const run of list){
+      const key=idKey(run.id);
+      if(key)knownChatStatus.set(key,str(run.status));
+    }
+  }
+
+  function learningData(){
+    const learning=snapshot&&snapshot.learning;
+    return learning&&typeof learning==='object'?learning:null;
+  }
+  function updateLearnHint(){
+    if(!learnHint)return;
+    const learning=learningData();
+    const paused=learning&&learning.enabled===false;
+    learnHint.textContent=paused||noLearn.checked?
+      (paused?'持续学习已关闭。':'仅本轮跳过学习。')+'不带入习惯或日常对话历史，仍保存本机记录。已明确保存的项目补充单独管理。':
+      '同一模型可在聊天和探索中参考日常习惯。项目习惯只在对应目录生效。';
+  }
   function renderRoute(){
     if(!snapshot)return;
     const available=modelAvailable(), v2=v2State(), error=runtimeError();
     if(runtimeNote){runtimeNote.hidden=!error;runtimeNote.textContent=error;}
-    offline.disabled=!available;
-    if(!available)offline.checked=true;
+    const chat=mode==='chat';
+    if(offlineOption)offlineOption.hidden=chat;
+    if(chat){
+      offline.disabled=true;
+    }else{
+      offline.disabled=!available;
+      if(!available)offline.checked=true;
+    }
     const running=arr(snapshot.runs).some(r=>r&&r.status==='running');
-    launch.disabled=sending||running||(!offline.checked&&!available);
-    launch.textContent=running?'主脑探索中…':offline.checked?'在本机整理':'交给主脑探索 →';
-    if(offline.checked){
-      if(!available){
-        const why=v2?(error||'主脑运行时尚未就绪'):str(snapshot.error);
-        destination.textContent=(why?why.replace(/[。.]?$/,'')+'。':'')+'仍可仅在本机整理，不调用模型。';
+    if(chat){
+      const ready=chatAvailable();
+      launch.disabled=sending||running||!ready;
+      launch.textContent=running?'主脑思考中…':sending?'正在发送…':'发送给主脑 →';
+      if(ready){
+        const model=targetLabel(snapshot.target);
+        destination.textContent=(model?model+'　':'')+'将向当前模型发送消息、适用习惯和最多 4 轮对话。不读取目录，可能产生费用。';
       }else{
-        destination.textContent=(snapshot.error?str(snapshot.error).replace(/[。.]?$/,'')+'。':'')+
-          '只整理各目录近期原文，关闭此选项后才能由模型分析和追问。';
+        let why=v2?error:str(snapshot.runtime_error||snapshot.error);
+        if(!snapshot.target)why=why||'尚未选择模型';
+        else if(snapshot.ready!==true)why=why||'模型尚未就绪';
+        destination.textContent=(why?why.replace(/[。.]?$/,'')+'。':'')+'日常交流需先选择可用模型并等待就绪，不能使用仅本机模式。';
       }
     }else{
-      const model=targetLabel(snapshot.target);
-      destination.textContent=(model?model+'　':'')+
-        '提交即允许发送委托、授权目录的相对文件名和片段、在此模型下适用的本人补充与本次回复，可能产生费用。';
+      launch.disabled=sending||running||(!offline.checked&&!available);
+      launch.textContent=running?'主脑探索中…':sending?'正在发送…':offline.checked?'在本机整理':'交给主脑探索 →';
+      if(offline.checked){
+        if(!available){
+          const why=v2?(error||'主脑运行时尚未就绪'):str(snapshot.error);
+          destination.textContent=(why?why.replace(/[。.]?$/,'')+'。':'')+'仍可仅在本机整理，不调用模型。';
+        }else{
+          destination.textContent=(snapshot.error?str(snapshot.error).replace(/[。.]?$/,'')+'。':'')+
+            '只整理各目录近期原文，关闭此选项后才能由模型分析和追问。';
+        }
+      }else{
+        const model=targetLabel(snapshot.target);
+        destination.textContent=(model?model+'　':'')+
+          '提交即允许发送委托、授权目录的相对文件名和片段、适用习惯、本人补充与本次回复，可能产生费用。';
+      }
     }
+    modeButtons.forEach(btn=>{btn.disabled=!!sending;});
+    if(chatContextRow)chatContextRow.hidden=!chat;
+    updateChatContext();
+    updateLearnHint();
   }
 
   function refs(ids){
@@ -176,7 +345,7 @@
     return '';
   }
   function rememberOption(r,kind,turn){
-    const checkbox=input('input',{type:'checkbox',checked:true});
+    const checkbox=input('input',{type:'checkbox',checked:r.learn!==false});
     checkbox.dataset.draftKey=[r.id,'remember',kind,turn].join(':');
     checkbox.dataset.role='remember';
     const scope=el('select','',new Option('仅本次目录组合',''));
@@ -261,8 +430,51 @@
       el('small','',blocked||'提交将发送补充、当前证据以及上方可见的判断（含你确认或修改过的正文），可能产生费用。'));
     return detail('补充或纠正这条结果',box);
   }
+  function habitsView(r){
+    const list=arr(r&&r.habits).filter(label=>typeof label==='string'&&label.trim());
+    if(!list.length)return null;
+    const box=el('div','run-habits',el('small','run-habits-label','本次参考'));
+    for(const label of list)box.append(el('span','habit-chip',label.trim()));
+    return box;
+  }
+  function chatReport(r){
+    const status=chatStatusLabels[r.status]||str(r.status)||'状态未知';
+    const meta=el('small','');
+    const updated=Number(r.updated);
+    if(Number.isFinite(updated)&&updated>0)meta.append(date(updated)+'　');
+    meta.append(el('span','tag status-tag',status));
+    const box=el('div','box report chat-report',line(el('h3','','日常交流'),meta));
+    box.append(el('div','chat-turn chat-question',
+      el('span','chat-role','你'),el('div','chat-text',str(r.question))));
+    const reply=str(r.reply);
+    if(reply)box.append(el('div','chat-turn chat-reply',
+      el('span','chat-role','主脑'),el('div','chat-text',reply)));
+    if(r.status==='running'){
+      box.append(el('div','chat-waiting',str(r.progress)||'正在思考，先不用重复发送。'));
+      const stop=button('停止回复',async()=>{
+        await api('stop',{id:r.id});await refresh(true);
+      },'link danger');
+      stop.dataset.action='stop';
+      box.append(row(stop));
+    }else{
+      if(r.status==='done'&&!reply)box.append(para('这次没有收到答复，可以再发一次。'));
+      if(r.status!=='done'&&str(r.progress))box.append(para(str(r.progress)));
+      box.append(button('删除这段对话',()=>show('删除整段对话？',
+        para('这会移除本机保存的该段对话和关联的习惯依据。已发送给模型的内容无法收回。'),
+        button('确认删除对话',async()=>{
+          await api('remove-chat',{id:r.id});
+          $('modal').close();
+          await refresh(true);
+        },'danger')),'link danger'));
+    }
+    for(const warning of arr(r.warnings))box.append(el('div','warning',str(warning)));
+    const habits=habitsView(r);
+    if(habits)box.append(habits);
+    return box;
+  }
   function report(r){
     r=r&&typeof r==='object'?r:{};
+    if(r.kind==='chat')return chatReport(r);
     const findings=arr(r.findings), saved=arr(r.saved);
     const status=statusLabels[r.status]||str(r.status)||'状态未知';
     const meta=el('small','');
@@ -279,6 +491,8 @@
       },'link danger'));
     }
     for(const warning of arr(r.warnings))box.append(el('div','warning',str(warning)));
+    const habits=habitsView(r);
+    if(habits)box.append(habits);
     if(r.runtime==='opencode-v2'){
       const used=arr(snapshot.memories).filter(m=>arr(r.memory_ids).includes(m.id));
       if(used.length&&r.status!=='stale')box.append(detail('已带入 '+used.length+' 条本人补充',
@@ -370,10 +584,123 @@
           notify('已撤回这条本人补充。');
         },'danger')));
   }
+
+  function learningItem(item){
+    const status=Object.prototype.hasOwnProperty.call(learningStatusLabels,item.status)?item.status:'';
+    const statusText=learningData()?.enabled===false&&status==='active'?'已暂停':learningStatusLabels[item.status]||str(item.status)||'状态未知';
+    const label=str(item.label)||'未命名的习惯';
+    const kind=str(item.kind)||'习惯';
+    const scope=str(item.scope).trim();
+    const count=Number(item.count);
+    const meta=[scope,Number.isFinite(count)&&count>0?'有效依据来自 '+Math.trunc(count)+' 次独立交流或任务':''].filter(Boolean).join(' · ');
+    const main=el('div','learning-item-main',
+      el('span','tag learning-kind',kind),el('strong','learning-label',label),
+      el('span','learning-state state-'+(status||'unknown'),statusText));
+    const actions=el('div','learning-actions');
+    if(item.status==='dismissed'){
+      const restore=button('恢复',()=>changeLearning(item,'restore'),'link');
+      restore.dataset.learningAction='restore';restore.dataset.id=str(item.id);
+      restore.title='误点后可恢复这条习惯';
+      actions.append(restore);
+    }else{
+      const dismiss=button('别再用',()=>changeLearning(item,'dismiss'),'link danger');
+      dismiss.dataset.learningAction='dismiss';dismiss.dataset.id=str(item.id);
+      dismiss.title='忽略这条习惯，之后可以恢复';
+      actions.append(dismiss);
+    }
+    const box=el('article','learning-item'+(status?' is-'+status:''),line(main,actions));
+    if(meta)box.append(el('small','learning-meta',meta));
+    const examples=arr(item.examples).filter(example=>example&&typeof example==='object');
+    if(examples.length){
+      const evidence=el('details','learning-evidence');
+      evidence.append(el('summary','','查看依据（'+examples.length+'）'));
+      for(const example of examples){
+        const source=str(example.source).trim()||'交流记录';
+        const updated=Number(example.updated);
+        evidence.append(el('div','learning-example',
+          el('small','',source+(Number.isFinite(updated)?' · '+date(updated):'')),
+          el('div','learning-quote',str(example.quote))));
+      }
+      box.append(evidence);
+    }
+    return box;
+  }
+  function applyLearningResponse(result,fallback){
+    if(result&&result.learning&&typeof result.learning==='object'){
+      if(snapshot)snapshot.learning=result.learning;
+      return;
+    }
+    const learning=learningData();
+    if(learning&&result&&result.item&&typeof result.item==='object'){
+      learning.items=arr(learning.items);
+      const index=learning.items.findIndex(item=>item&&sameId(item.id,result.item.id));
+      if(index>=0){learning.items[index]={...learning.items[index],...result.item};return;}
+    }
+    if(learning&&result&&result.id!=null&&typeof result.status==='string'){
+      learning.items=arr(learning.items);
+      const index=learning.items.findIndex(item=>item&&sameId(item.id,result.id));
+      if(index>=0){learning.items[index]={...learning.items[index],status:result.status};return;}
+    }
+    fallback();
+  }
+  function drawLearning(){
+    if(!learningSection)return;
+    const learning=learningData();
+    const firstDisplay=learningSection.hidden;
+    learningSection.hidden=!learning;
+    if(firstDisplay&&learning&&location.hash==='#learning')learningSection.scrollIntoView?.();
+    if(!learning){learningKey='';updateLearnHint();return;}
+    const items=arr(learning.items).filter(item=>item&&typeof item==='object');
+    const enabled=learning.enabled===true;
+    const key=JSON.stringify(learning);
+    if(key===learningKey&&learningList.childNodes.length)return;
+    learningKey=key;
+    if(learningToggle){learningToggle.checked=enabled;learningToggle.disabled=learningBusy;}
+    if(learningSummary)learningSummary.textContent=enabled?
+      '已开启 · 共 '+items.length+' 条':'已关闭 · 保留 '+items.length+' 条';
+    if(learningNote)learningNote.textContent=enabled?
+      '明确的长期要求可立即生效。一般倾向需要在 90 天内重复出现，才会自动参考。研发任务经验单独保留在对应项目和模式中。':
+      '持续学习已关闭，新交流不会参考或积累习惯；已有记录仍可查看。恢复开启后才会继续参考，候选观察无需逐条确认。';
+    learningList.replaceChildren();
+    if(!items.length){
+      learningList.append(el('p','learning-empty',enabled?
+        '暂时还没有记录。多交流几次，这里会出现观察到的习惯。':'持续学习已关闭，暂时没有记录。'));
+    }
+    for(const item of items)learningList.append(learningItem(item));
+    if(learningToggle)learningToggle.disabled=learningBusy;
+    updateLearnHint();
+  }
+  async function changeLearning(item,action){
+    const learning=learningData();
+    if(!learning)return;
+    try{
+      const result=await api('learning',{id:item.id,action});
+      chatContinuations.clear();
+      applyLearningResponse(result,()=>{
+        const current=learningData();
+        if(!current)return;
+        current.items=arr(current.items);
+        const target=current.items.find(entry=>entry&&sameId(entry.id,item.id));
+        if(!target)return;
+        if(action==='dismiss'){
+          if(target.status!=='dismissed')priorLearningStatus.set(idKey(item.id),target.status);
+          target.status='dismissed';
+        }else if(action==='restore'){
+          target.status=priorLearningStatus.get(idKey(item.id))||'candidate';
+          priorLearningStatus.delete(idKey(item.id));
+        }
+      });
+      learningKey='';
+      drawLearning();
+      await refresh();
+      notify(action==='dismiss'?'已忽略这条习惯，可随时恢复。':'已恢复这条习惯。');
+    }catch(e){failure(e);}
+  }
+
   function draw(){
     const runs=arr(snapshot&&snapshot.runs);
     host.replaceChildren();
-    const waiting=runs.filter(r=>r&&r.status==='waiting').length;
+    const waiting=runs.filter(r=>r&&r.status==='waiting'&&r.kind!=='chat').length;
     document.title=waiting?'主脑有问题想核实 · 了解我':'了解我 · 主脑工作台';
     const home=document.querySelector('nav a[href="#home"]');
     if(home)home.textContent=waiting?'待回复 '+waiting:'了解我';
@@ -381,10 +708,13 @@
       host.append(line(el('h2','','主脑的回复'),el('small','','进度自动保存')),report(runs[0]));
       for(const r of runs.slice(1)){
         if(!r)continue;
-        if(r.status==='waiting')host.append(report(r));
+        if(r.status==='waiting'&&r.kind!=='chat')host.append(report(r));
         else{
-          const summary=[r.updated?date(r.updated):'',arr(r.labels).map(str).join(' / '),
-            str(r.progress)||statusLabels[r.status]||str(r.status)].filter(Boolean).join('　');
+          const summary=r.kind==='chat'?
+            [r.updated?date(r.updated):'',str(r.question).replace(/\s+/g,' ').slice(0,70),
+              chatStatusLabels[r.status]||str(r.status)].filter(Boolean).join('　'):
+            [r.updated?date(r.updated):'',arr(r.labels).map(str).join(' / '),
+              str(r.progress)||statusLabels[r.status]||str(r.status)].filter(Boolean).join('　');
           host.append(detail(summary,report(r)));
         }
       }
@@ -400,6 +730,7 @@
       if(token!==request)return;
       const old=arr(snapshot&&snapshot.runs);
       snapshot=current;
+      syncChatProgress(current.runs);
       renderRoute();
       const key=JSON.stringify(snapshot);
       if(key!==last){
@@ -408,6 +739,7 @@
         restoreDrafts();
         last=key;
       }
+      drawLearning();
       if(sync||old.some(o=>o&&o.status==='running'&&
           !current.runs.some(r=>r&&r.id===o.id&&r.status==='running')))await load();
     }catch(e){failure(e)}
@@ -419,22 +751,73 @@
   $('mission').onsubmit=act(async()=>{
     if(!snapshot||launch.disabled)return;
     const message=field.value.trim();
-    if(!message)throw Error('请告诉主脑要查看的本机工作目录。');
-    const local=offline.checked,target=local?null:snapshot.target;
-    const key=JSON.stringify({message,local,target});
-    if(attempt?.key!==key)attempt={key,id:crypto.randomUUID()};
+    if(!message)throw Error(mode==='chat'?'想聊点什么？先写下你的消息。':'请告诉主脑要查看的本机工作目录。');
+    const submittedMode=mode, learn=!noLearn.checked;
+    let key, payload;
+    if(submittedMode==='chat'){
+      if(!chatAvailable())throw Error('日常交流需要已就绪的模型，当前不能发送。');
+      const target=snapshot.target, previous=previousChat();
+      key=JSON.stringify({kind:'chat',message,target,learn,previous});
+      if(!attempt||attempt.key!==key)attempt={key,id:crypto.randomUUID()};
+      payload={message,target,send:true,request_id:attempt.id,learn,previous};
+    }else{
+      const local=offline.checked, target=local?null:snapshot.target;
+      key=JSON.stringify({kind:'explore',message,local,target,learn});
+      if(!attempt||attempt.key!==key)attempt={key,id:crypto.randomUUID()};
+      payload={message,local,target,send:!local,request_id:attempt.id,learn};
+    }
     sending=true;renderRoute();
     try{
-      await api('explore',{message,local,target,send:!local,request_id:attempt.id});
+      if(submittedMode==='chat'){
+        const result=await api('chat',payload);
+        const id=result&&result.id!=null?result.id:result&&result.run?result.run.id:null;
+        if(id!=null)pendingChatIds.add(idKey(id));
+      }else{
+        await api('explore',payload);
+      }
       attempt=null;
-      if(field.value.trim()===message){field.value='';flushDrafts();}
+      noLearn.checked=false;
+      if(mode===submittedMode&&field.value.trim()===message){
+        field.value='';instructions[submittedMode]='';flushDrafts();
+      }
       await refresh(true);
       host.scrollIntoView?.({block:'nearest'});
-    }finally{sending=false;renderRoute()}
+    }finally{sending=false;renderRoute();}
   });
   offline.onchange=renderRoute;
+  noLearn.onchange=updateLearnHint;
+  modeButtons.forEach(btn=>btn.addEventListener('click',()=>switchMode(btn.dataset.mode)));
+  if(newChatButton)newChatButton.addEventListener('click',()=>{
+    if(mode!=='chat'||!snapshot||newChatButton.disabled)return;
+    chatContinuations.delete(targetKey(snapshot.target));
+    updateChatContext();
+    notify('下一句会开始一段新对话。');
+    field.focus?.();
+  });
+  if(learningToggle)learningToggle.addEventListener('change',async()=>{
+    const learning=learningData();
+    if(!learning||learningBusy)return;
+    const enabled=learningToggle.checked;
+    learningBusy=true;learningToggle.disabled=true;
+    try{
+      const result=await api('learning',{enabled});
+      chatContinuations.clear();
+      applyLearningResponse(result,()=>{if(snapshot&&snapshot.learning)snapshot.learning.enabled=enabled;});
+      learningKey='';
+      drawLearning();
+      await refresh();
+      notify(enabled?'已开启持续学习。':'已关闭持续学习，新的交流不会参考或积累习惯。');
+    }catch(e){
+      learningToggle.checked=!!(snapshot&&snapshot.learning&&snapshot.learning.enabled);
+      failure(e);
+    }finally{
+      learningBusy=false;
+      learningToggle.disabled=false;
+    }
+  });
   document.addEventListener('profile-refresh',()=>refresh());
   window.addEventListener('pagehide',flushDrafts);
   loadDrafts();
+  applyModeUI();
   refresh();
 })();

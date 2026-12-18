@@ -68,6 +68,8 @@ def complete(route,messages,tools):
             raw = reply.read(2_000_001)
     except urllib.error.HTTPError as exc:
         exc.close()
+        if exc.code==402:
+            raise ValueError('模型服务拒绝计费（HTTP 402），请检查账户余额或额度。未自动重试。') from None
         raise ValueError(f'模型请求失败（HTTP {exc.code}），请核对模型、密钥和工具调用支持。') from None
     except OSError:
         raise ValueError('无法连接模型或请求超时，请检查模型地址。') from None

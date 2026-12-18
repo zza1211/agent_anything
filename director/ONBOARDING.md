@@ -1,5 +1,23 @@
 # 从工作材料建立个人认知
 
+## 持续认知
+
+在「了解我」切到「日常交流」，直接说正在考虑的事。比如“两个方案成本接近，帮我先找反例”。以后在另一次独立对话中又要求先找反例，主脑就可以在后续判断中主动参考。也可以直接纠正它，例如“以后先列依据，再给结论”。点「开始新对话」就能在不带上文的情况下检查它学到了什么。
+
+**日常交流**使用同一套 OpenCode V2 和配置的模型，发送当前消息、适用习惯和本次接续的最近四轮对话，不提供工具或目录。页面重新打开后从新对话开始。聊天记录和学习依据保存在本机数据目录的 `memory/knowledge.sqlite3`，请按个人数据保护数据库与备份。没有历史消息回填，也不会监控其他软件或更新模型权重。
+
+**如何生效**
+
+- 识别涉及表达顺序、取舍依据、验证方式等 16 类中文信号。明确的长期习惯可立即生效，一般倾向需在 90 天内至少两个独立对话或任务中出现。同一次重试、接续和追问只算一次。新出现的相反信号可暂停旧判断。当前要求优先。模型可随日常回复建议预设标签，必须附上本条本人原话中的片段，只按弱证据计。分类可能漏判或误判。
+- 日常习惯可用于同一地址和模型的聊天与目录探索。目录委托只在原目录组合内学习。本人补充沿用下方授权范围，更正、撤回或移除目录会连带更新关联依据。探索连续多轮未找到新证据时，单独积累检索经验。文件内容、模型回答和成员的实验假设不作为个人偏好的来源。
+- 「目标工作台」从目标描述和合成检索实验的开发集结果学习，按组织、项目、主脑模型、任务模式隔离。将相对基线的增益或退化以及变化的参数提供给主脑，不把独立复验数据用于调参。明确的纠偏仍由「纠偏与原则」管理。成员工具不返回习惯。学习不能新增权限、批准任务或改变模型设置。
+
+**查看和控制**　「持续认知」列出适用范围、状态和最近三条依据。「本次参考」表示交给模型的提示，不能据此断言模型采纳了它。点击「别再用」会停用单条，可恢复。关闭总开关会暂停自动积累和调用，保留已有记录。切换总开关或忽略、恢复时会截断旧聊天上下文。已发送给模型的请求无法撤回。
+
+「这次不学习」会跳过习惯和日常对话上文，仍保留本机记录。日常交流可点「删除这段对话」移除整个对话及对应学习依据，其余依据会重新计算。目录探索中主动保存的「本人补充」独立管理，即使关闭持续学习，先前明确保存的事实仍可能随项目发送。近期列表显示最近 12 条和仍待回复的探索。
+
+## 自主探索目录
+
 在「了解我」输入一句话即可委托主脑。这次探索不会创建工单、启动实验或给成员派活。
 
 > 去看看 D:\工作\研究 和 D:\工作\评估，了解我近两周做了什么，特别留意实验卡在哪里，有不清楚的再问我。
@@ -71,9 +89,12 @@ python -B -X utf8 -m director ../agent-data --profile-only
 
 | 操作 | 输入与结果 |
 | --- | --- |
-| GET /api/profile/explorations | 返回 runtime、ready、runtime_error、target、memories 和 runs。每条含实际动作、依据、进度、追问及带入的 memory_ids |
+| GET /api/profile/explorations | 返回 runtime、ready、runtime_error、target、memories、learning 和 runs。每条含实际动作、进度和带入的 habits。ready 仅检查本地配置，无法验证网关余额或额度 |
+| chat | 传 message、唯一 request_id、target、send=true，可选 previous 指向上条已完成的同模型聊天 id。返回异步 id，完成后读取对应 run 的 reply。chat 和 explore 可传 learn=false |
+| learning | 传 enabled 布尔值开关自动学习，或传学习条目 id 和 action（dismiss 或 restore） |
+| remove-chat | 传一条日常交流的 id，删除同一对话中的全部轮次和关联依据 |
 | explore | 传 message、唯一 request_id、target 和 send=true，返回异步探索 id。纯本机可传 local=true 代替 target 和 send |
-| respond | 传 id、turn（当前 dialogue 长度）、answer、target、send=true 和可选 remember（默认 true）。跟随项目时显式传 remember=true 和 remember_for（本次 run.sources 中的源 ID，不能用显示序号）。跳过追问传 id、turn 和 skip=true |
+| respond | 传 id、turn（当前 dialogue 长度）、answer、target、send=true 和可选 remember（默认跟随本轮 learn）。跟随项目时显式传 remember=true 和 remember_for（本次 run.sources 中的源 ID，不能用显示序号）。跳过追问传 id、turn 和 skip=true |
 | POST /api/explore/revise | 传本人补充的 id、原 target 与完整 body。更正或恢复暂停的记忆，返回新 id，授权范围不变 |
 | POST /api/explore/forget | 传本人补充的 id，撤回并作废相关判断 |
 | stop | 传 id 停止探索 |
@@ -85,6 +106,8 @@ python -B -X utf8 -m director ../agent-data --profile-only
 | 交办目标 | 原有 POST /api/goals 可选 memory 数组，元素为确认记录的 id 和 revision |
 
 执行 `python -B -X utf8 -m unittest discover -s tests -p "test_*.py"` 做默认回归。安装 SDK、Node 和 jsdom 后可用 `node tests/profile_ui.cjs` 运行本机页面交互测试。另有**会计费**的 `python -B -X utf8 tests/chief_acceptance.py --live`，使用合成材料和当前指定的模型，通过 HTTP 验证三次服务重启、回答、记忆、跨目录复用、更正和撤回。
+
+安装 SDK 后运行 `python -B -X utf8 tests/learning_acceptance.py --loopback`，在临时目录用本机模拟网关核验跨重启的请求内容。将参数换成 `--live` 会向当前模型发送四条合成消息，可能计费。请对照两次相同问题的答复顺序评估实际效果。
 
 ## 与开源项目的关系
 

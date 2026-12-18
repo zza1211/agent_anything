@@ -1,5 +1,7 @@
 # Agent Anything · 主脑工作台
 
+**[日常交流和持续认知](./director/ONBOARDING.md#持续认知)**　在 8791 工作台切换到「日常交流」即可直接聊天。主脑从本人交流、目录纠正和研发目标中积累可追溯的习惯，工作得失单独记录。默认开启，可跳过单次、停用一条或整体暂停。适用于下方的 OpenCode V2 工作台，8787 轻量服务仍使用原来的记忆库。
+
 **[先让主脑了解你](./director/ONBOARDING.md)**　使用 Python 3.11+ 和 OpenCode V2 SDK。在项目根目录运行 `npm ci --prefix director/runtime --ignore-scripts`，再运行 `python -B -X utf8 -m director ../agent-data --profile-only`，打开[了解我](http://127.0.0.1:8791/)。一句话告诉主脑目录和意图，它会自主查证、追问并记住纠正。默认仅用于相同目录组合，也能指定补充跟随某个项目。默认使用外部 DeepSeek，点击委托将发送选中的材料。内网请先配置 `PROFILE_BASE_URL`、`PROFILE_MODEL` 和可选的 `PROFILE_API_KEY`。仅本机摘录可设 `PROFILE_LOCAL_ONLY=1`，无需安装 SDK。
 
 **[个人主脑与研发团队](./director/README.md)** 是另一个可选入口，复用 Paperclip 管理目标、委派和唤醒，OpenCode 负责按角色调用模型。支持独立核验、接续目标、个人原则、合成检索实验和结果回看。需要已有的 Paperclip 与 OpenCode 环境。下文的轻量服务仍可单独使用。

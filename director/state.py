@@ -167,4 +167,8 @@ class Journal:
                 if not trials:
                     record('dev',base,'原始检索基线',True)
                 record('dev',params,hypothesis)
-        return self.goal(gid)['trials']
+        trials=self.goal(gid)['trials']
+        if not confirm:
+            from .learning import board_event
+            board_event(self,gid,trials=trials)
+        return trials

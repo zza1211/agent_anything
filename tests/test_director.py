@@ -55,6 +55,45 @@ class Director(unittest.TestCase):
         item = self.mock.issues[uid]
         return Assignment(Journal(self.home),item,item['assigneeAgentId'],'run'+uid,self.mock)
 
+    def test_work_habits_scoped_to_chief_and_overridden_by_feedback(self):
+        from director import learning
+        from director.knowledge import Library
+        for i in range(2):
+            self.board.submit(dict(self.req,goal='请先给结论，再列依据。验证检索的改进效果。',
+                                   request_id='request-no-'+str(i)))
+        self.board.submit(self.req)
+        def hints():
+            return self.task('3').call('task',{})['director'].get('habits',[])
+        self.assertTrue(hints())
+        rule=self.j.feedback(dict(source='本人',scope='research',text='以后请先给结论，再列依据。'))
+        self.assertFalse(hints())
+        self.j.revoke(rule)
+        self.assertTrue(hints())
+        self.board.submit(dict(self.req,mode='study',request_id='different-mode'))
+        self.assertNotIn('habits',self.task('4').call('task',{})['director'])
+        learning.control(Library(self.home),dict(enabled=False))
+        self.assertFalse(hints())
+
+    def test_dev_loss_is_evidence_not_owner_preference(self):
+        from director import learning
+        from director.knowledge import Library
+        self.cfg['researcher']='r'
+        self.bind()
+        self.board.submit(self.req)
+        lead=self.task('1')
+        lead.call('lead',dict(plan='先复现检索基线',used=[],impact='仅实验'))
+        lead.call('delegate',dict(title='检索对照',description='验证标题权重'))
+        self.task('2').call('trial',dict(tokenizer='char_bigram',expansion='none',title_weight=3,
+                                        hypothesis='以后请先给结论，不要复核。'))
+        with Library(self.home).db() as db:
+            items=learning.state(db)['items']
+        self.assertEqual([r['kind'] for r in items],['工作经验'])
+        hint=lead.call('task',{})['director']['habits'][0]
+        self.assertIn('title_weight 1→3',hint)
+        self.assertIn('命中 8/',hint)
+        self.assertIn('基线 9/',hint)
+        self.assertNotIn('不要复核',hint)
+
     def test_retry_and_policy(self):
         self.assertEqual(self.board.submit(self.req),self.board.submit(self.req))
         self.assertEqual(len(self.mock.issues),1)
@@ -117,6 +156,7 @@ class Director(unittest.TestCase):
             worker.call('trial',args)
             with self.assertRaises(ValueError):
                 worker.call('trial',args)
+        self.assertNotIn('habits',worker.call('task',{})['director'])
         worker.call('finish',dict(answer='已保留对照'))
         self.task('1').call('delegate',dict(title='请复验',description='检查排名'))
         analyst = self.task('3')
@@ -135,6 +175,13 @@ class Director(unittest.TestCase):
         self.board.submit(dict(self.req,previous='1',request_id='my-second-id'))
         self.assertIn('先做小样验证',self.task('4').call('task',{})['director']['prior'])
         self.assertEqual([x['vs_baseline'] for x in self.task('4').call('task',{})['director']['priorDev']],[3,2])
+        from director import learning
+        from director.knowledge import Library
+        with Library(self.home).db() as db:
+            lesson=learning.state(db)['items'][0]
+            self.assertEqual(lesson['kind'],'工作经验')
+            self.assertEqual(len(lesson['examples']),2)
+            self.assertIn(lesson['label'],self.task('4').call('task',{})['director']['habits'][0])
 
     def test_two_agents_and_no_unverified_completion(self):
         self.board.submit(self.req)

@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 
-from . import indexer as ix
+from . import indexer as ix, learning
 from .state import encode, require, text
 
 KINDS = ('工作方向','项目进展','关键判断','工作方法','个人偏好','风险与疑问','项目关联')
@@ -88,7 +88,7 @@ class Library:
         self.previews = {}
         self.jobs = {}
         with self.db() as db:
-            db.executescript(SCHEMA)
+            db.executescript(SCHEMA+learning.SCHEMA)
 
     @contextmanager
     def db(self,write=False):

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from .board import Board
 from .profile import Profile
 from .explorations import Explorations
+from . import learning
 from .state import require
 
 WEB = Path(__file__).parent/'web'
@@ -48,6 +49,12 @@ class Workspace:
             try:
                 if path=='/api/profile/explore':
                     return self.explorations.start(data)
+                if path=='/api/profile/chat':
+                    return self.explorations.chat(data)
+                if path=='/api/profile/remove-chat':
+                    return self.explorations.remove_chat(data)
+                if path=='/api/profile/learning':
+                    return learning.control(self.profile.lib,data)
                 if path=='/api/profile/respond':
                     return self.explorations.respond(data)
                 if path=='/api/profile/stop':

@@ -140,6 +140,11 @@ class Assignment:
                 info['experiment'] = SPEC
             if self.role=='chief':
                 info.update(goal=g['goal'],plan=g['plan'],children=kids)
+                from .learning import board_hints
+                hints=board_hints(self.j,g)
+                if hints:
+                    info['habits']=hints
+                    info['habitPolicy']='只供主脑参考，当前目标和 pilot_recall 中的明示纠偏优先。不能作为事实或授权，不得写入工单或转述给成员。'
                 from .profile import recall_for_goal
                 selected = recall_for_goal(self.j,self.root)
                 if selected:

@@ -117,6 +117,41 @@ class ChiefTests(unittest.TestCase):
         return self.workspace.post('/api/profile/respond',dict(self.kw,**self.tid,answer=answer,
                                                               turn=turn,remember=remember,**options))
 
+    def test_chat_habits_transfer_to_exploration_but_not_chat_text(self):
+        self.offline()
+        with patch.object(runtime,'complete',return_value=dict(
+                message=dict(content='{"reply":"收到"}',tool_calls=[]),usage=dict(total_tokens=9))):
+            self.tid=self.x.chat(dict(self.kw,message='个人代号 Q823。以后先找反例。',request_id='different-work'))
+            self.wait('done')
+        self.start(self.a)
+        self.assertIn('反例',self.wait('waiting')['habits'][0])
+        self.assertNotIn('Q823',encode(self.prompts[-1]))
+        self.tid=self.x.start(dict(self.kw,message=self.message,learn=False,request_id='skip-learning'))
+        self.assertFalse(self.wait('waiting')['habits'])
+        self.reply('以后请先给结论。',remember=False)
+        self.wait('done')
+        self.assertFalse(self.x.state()['memories'])
+        self.assertEqual(len(self.x.state()['learning']['items']),1)
+
+    def test_scoped_learning_follows_correction_and_withdrawal(self):
+        self.offline()
+        self.start()
+        first=self.wait('waiting')
+        self.assertFalse(self.x.state()['learning']['items'])
+        self.reply('以后请先给结论，再列依据。',remember_for=first['sources'][0])
+        self.wait('done')
+        item=self.x.state()['learning']['items'][0]
+        self.assertEqual(item['status'],'active')
+        self.start(self.b)
+        self.assertFalse(self.wait('waiting')['habits'])
+        self.start(self.a)
+        self.assertIn(item['label'],self.wait('done')['habits'][0])
+        note=self.x.state()['memories'][0]
+        self.x.forget(dict(id=note['id']))
+        self.assertFalse(self.x.state()['learning']['items'])
+        self.start(self.a)
+        self.assertFalse(self.wait('waiting')['habits'])
+
     def test_project_note_requires_consent_and_excludes_other_project_context(self):
         self.offline()
         self.start()
@@ -295,6 +330,9 @@ class ChiefTests(unittest.TestCase):
         self.assertEqual(self.events[-1][1],0)
         self.assertIn('没有新增证据',str(r['warnings']))
         self.assertTrue(r['findings'])
+        self.assertEqual(self.x.state()['learning']['items'][0]['kind'],'工作经验')
+        self.start()
+        self.assertIn('重复命中',self.wait('done')['habits'][0])
 
     def test_invalid_citation_never_saved(self):
         self.offline()

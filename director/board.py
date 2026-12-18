@@ -136,6 +136,8 @@ class Board:
                 with self.j.db(True) as db:
                     db.execute('INSERT INTO goals(id,identifier,request_id,goal,mode,previous,created_at) VALUES(?,?,?,?,?,?,?)',
                                (issue['id'],issue['identifier'],key,goal,mode,label,now()))
+                from .learning import board_event
+                board_event(self.j,issue['id'])
             if issue['status']=='backlog' and not issue.get('assigneeAgentId'):
                 require(issue['projectId']==self.cfg['project'],'目标项目已改变')
                 self.request('/issues/'+issue['id'],dict(status='todo',assigneeAgentId=self.cfg['chief']),'PATCH')

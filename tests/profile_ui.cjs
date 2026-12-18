@@ -24,6 +24,10 @@ def fake(payload,*args,**kwargs):
 profile.call_model=fake
 def assistant(route,messages,tools):
     prompt=json.loads(messages[1]['content'])
+    if 'message' in prompt:
+        assert not tools
+        reply='参考了习惯' if prompt['habits'] else '正在讨论方案'
+        return dict(message=dict(content=json.dumps(dict(reply=reply)),tool_calls=[]),usage={'total_tokens':100})
     if not any(m['role']=='tool' for m in messages):
         call=dict(id='ui_call',type='function',function=dict(name='doc_search',arguments=json.dumps({'query':'新版本'})))
         return dict(message=dict(content='',tool_calls=[call]),usage={'total_tokens':100})
@@ -125,6 +129,27 @@ with create(Path(sys.argv[1]),0,True) as http:
     await until(()=>win.document.querySelectorAll('#investigations .memory').length===1);
     assert.ok($('#investigations').textContent.includes('依据已变'));
     console.log('PASS one-message inquiry, clarification and grounded report');
+    $('#mode-chat').click();
+    $('#instruction').value='以后请先给结论，再列依据。';
+    $('#launch').click();
+    await until(()=>$('#learning-list .is-active')&&$('#investigations').textContent.includes('正在讨论方案'));
+    assert.ok($('#learning-list .learning-quote').textContent.includes('结论'));
+    $('#new-chat').click();
+    $('#instruction').value='请比较甲乙。';
+    $('#launch').click();
+    await until(()=>$('#investigations').textContent.includes('参考了习惯'));
+    assert.ok($('#investigations .habit-chip'));
+    $('[data-learning-action=dismiss]').click();
+    await until(()=>$('#learning-list .is-dismissed'));
+    $('[data-learning-action=restore]').click();
+    await until(()=>$('#learning-list .is-active'));
+    $('#learning-toggle').click();
+    await until(()=>$('#learning-summary').textContent.includes('已关闭'));
+    click('删除这段对话');
+    click('确认删除对话');
+    await until(()=>!$('#investigations').textContent.includes('参考了习惯'));
+    assert.ok($('#investigations').textContent.includes('正在讨论方案'));
+    console.log('PASS chat, new conversation, automatic recall, dismiss, restore and pause');
     console.log('PASS onboarding UI with isolated local server');
   }finally{
     if(win)win.close();

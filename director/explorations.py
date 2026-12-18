@@ -6,7 +6,7 @@ import re
 import threading
 import time
 
-from . import indexer, profile, chief, chief_runtime, chief_memory
+from . import indexer, profile, chief, chief_runtime, chief_memory, conversation, learning
 from .explore_request import parse_request
 from .explore_tools import Explorer
 from .investigator import investigate, clean
@@ -35,6 +35,11 @@ END;
 LOCAL_REQUEST = re.compile(
     r'仅本机|仅本地|只在本[机地]|离线|不联网|不出网|不出本机|本地处理|'
     r'(?:不|别|禁止|勿|无需|不要|不可|不能|不得|严禁)[^，。；、\n]{0,15}(?:外发|发给|发送|外传|上传|调用模型|外部|云端|出网|联网)')
+
+
+def learns(data,message):
+    require(type(data.get('learn',True)) is bool,'学习选项无效')
+    return data.get('learn',True) and not re.search(r'(?:不(?:要|用)?|别|禁止)(?:自动|再|从这次)?(?:记住|记录|学习|存入记忆)',message)
 
 
 def route():
@@ -72,13 +77,15 @@ class Explorations:
         self.runtime = runtime
         self.events = {}
         with lib.db(True) as db:
-            db.executescript(SCHEMA+chief_memory.SCHEMA)
+            db.executescript(SCHEMA+chief_memory.SCHEMA+learning.TRIGGERS)
             # Never replay chargeable calls after process death.
             db.execute("UPDATE investigations SET status='interrupted' WHERE status='running'")
 
     def state(self):
         with self.lib.db() as db:
-            rows = db.execute('SELECT id FROM investigations ORDER BY updated DESC,id DESC LIMIT 12')
+            rows = db.execute("""SELECT id FROM investigations WHERE status IN ('running','waiting')
+                              OR id IN (SELECT id FROM investigations ORDER BY updated DESC,id DESC LIMIT 12)
+                              ORDER BY updated DESC,id DESC""")
             runs = []
             for row in rows:
                 run = get_run(db,row['id'])
@@ -98,7 +105,8 @@ class Explorations:
                     run['findings']=current
                 runs.append(run)
             memories = chief_memory.entries(db)
-        return dict(runs=runs,memories=memories,**route(),**chief_runtime.status())
+            observations = learning.state(db)
+        return dict(runs=runs,memories=memories,learning=observations,**route(),**chief_runtime.status())
 
     def _authorize(self,db,req):
         sources,labels,warnings = [],[],[]
@@ -141,7 +149,11 @@ class Explorations:
             if self.runtime==chief_runtime.SDK:
                 chief_runtime.check_install()
                 profile.provider_key()
-        digest = hashlib.sha256(encode([message,local,data.get('target')]).encode()).hexdigest()
+        learn = learns(data,message) and not local and self.runtime==chief_runtime.SDK
+        identity = [message,local,data.get('target')]
+        if 'learn' in data:
+            identity.append(learn)
+        digest = hashlib.sha256(encode(identity).encode()).hexdigest()
         with self.lib.lock,self.lib.db(True) as db:
             prev = db.execute('SELECT * FROM investigations WHERE nonce=?',(nonce,)).fetchone()
             if prev:
@@ -153,8 +165,9 @@ class Explorations:
             rid = db.execute("""INSERT INTO investigations(nonce,digest,status,updated,body)
                               VALUES(?,?,'running',?,'{}')""",(nonce,digest,started)).lastrowid
             db.executemany('INSERT INTO investigation_sources VALUES(?,?)',((rid,s) for s in sources))
-            run = dict(id=rid,question=req['question'],days=req['days'],since=started-req['days']*86400,
+            run = dict(id=rid,question=req['question'],started=started,days=req['days'],since=started-req['days']*86400,
                        runtime='local' if local else self.runtime,
+                       learn=learn and learning.enabled(db),habits=[],
                        sources=sources,labels=labels,git=req['git'],route=None if local else data['target'],
                        findings=[],saved=[],refs=[],actions=[],calls=0,progress='准备读取工作目录',
                        warnings=warnings,coverage=[],ask=None,dialogue=[])
@@ -162,17 +175,61 @@ class Explorations:
         self._launch(run,True)
         return dict(id=rid)
 
+    def chat(self,data):
+        message = text(data,'message',4000)
+        require(self.runtime==chief_runtime.SDK,'日常交流需要 OpenCode V2。')
+        require(not re.search(r'[A-Za-z]:[\\/]|\\\\|(?:^|[\s，。“"看读])/(?:[^/\s]+/|home\b|Users\b|tmp\b)',message),
+                '消息可能包含本机路径，请改用目录探索或移除路径后再发送。')
+        nonce = text(data,'request_id',90,8)
+        require(not data.get('local') and not LOCAL_REQUEST.search(message),'仅本机模式不发送对话。')
+        require(not indexer.SECRET.search(message),'消息含有疑似凭证，请先移除。')
+        require_route(data,data.get('target'))
+        chief_runtime.check_install()
+        profile.provider_key()
+        previous = data.get('previous')
+        learn = learns(data,message)
+        digest = hashlib.sha256(encode(['chat',message,data['target'],previous,learn]).encode()).hexdigest()
+        with self.lib.db(True) as db:
+            old = db.execute('SELECT id,digest FROM investigations WHERE nonce=?',(nonce,)).fetchone()
+            if old:
+                require(old['digest']==digest,'消息编号已被其他请求使用。')
+                return dict(id=old['id'])
+            self._idle(db)
+            parent=None
+            if previous is not None:
+                parent=get_run(db,number(previous))
+                require(parent.get('kind')=='chat' and parent['status']=='done' and parent['route']==data['target'],
+                        '仅能接续同一模型下已完成的日常交流，请开始新对话。')
+            rid=db.execute("""INSERT INTO investigations(nonce,digest,status,updated,body)
+                              VALUES(?,?,'running',?,'{}')""",(nonce,digest,time.time())).lastrowid
+            run=dict(id=rid,runtime=chief_runtime.SDK,kind='chat',started=time.time(),question=message,previous=previous,
+                     thread=parent['thread'] if parent else rid,route=data['target'],reply='',
+                     learn=learn and learning.enabled(db),habits=[],sources=[],labels=[],refs=[],saved=[],
+                     findings=[],ask=None,dialogue=[],warnings=[],coverage=[],actions=[],calls=0,progress='准备回复')
+            store(db,run,'running')
+        self._launch(run,False)
+        return dict(id=rid)
+
     @staticmethod
     def _idle(db):
         require(not db.execute("SELECT 1 FROM investigations WHERE status='running'").fetchone(),
                 '主脑正在探索，请等本次结束或停止它')
+
+    def remove_chat(self,data):
+        with self.lib.db(True) as db:
+            self._idle(db)
+            run=get_run(db,number(data.get('id')))
+            require(run.get('kind')=='chat','仅可移除日常对话。')
+            db.execute("""DELETE FROM investigations WHERE json_extract(body,'$.kind')='chat'
+                          AND json_extract(body,'$.thread')=?""",(run['thread'],))
+        return dict(ok=True)
 
     def respond(self,data):
         rid = number(data.get('id'))
         with self.lib.db(True) as db:
             run = get_run(db,rid)
             v2 = run.get('runtime')==chief_runtime.SDK
-            correcting = v2 and run['status']=='done'
+            correcting = v2 and run['status']=='done' and run.get('kind')!='chat'
             require((run['status']=='waiting' or correcting) and type(data.get('turn')) is int and
                     data['turn']==len(run['dialogue']),'该问题已处理或依据已变化')
             docs = evidence(self.lib,run,db)
@@ -193,8 +250,9 @@ class Explorations:
                 require(type(data.get('remember',True)) is bool,'记忆选项无效')
                 require('remember_for' not in data or (data.get('remember') is True and
                         data['remember_for'] is not None),'跟随项目需要明确同意记住并选择目录。')
-                if data.get('remember',True):
-                    chief_memory.remember(db,run,question,clean(answer),data.get('remember_for'))
+                if data.get('remember',run.get('learn',True)) and learns(data,answer):
+                    note=chief_memory.remember(db,run,question,clean(answer),data.get('remember_for'))
+                    learning.attempt(db,run,learning.observe,note=note)
                 if correcting:
                     prior = [db.execute("""SELECT body FROM cards WHERE id=?
                                            AND status IN ('pending','confirmed')""",(cid,)).fetchone()
@@ -226,6 +284,7 @@ class Explorations:
                     VALUES(?,?,?,'独立修订',?,?)""",
                     (old['run'],old['scope'],old['labels'],clean(body),time.time())).lastrowid
                 db.execute("INSERT INTO chief_note_review VALUES(?,'independent')",(result['id'],))
+                learning.attempt(db,get_run(db,old['run']),learning.observe,note=result['id'])
         for rid in ids:
             event = self.events.get(rid)
             if event:
@@ -273,6 +332,18 @@ class Explorations:
 
     def _work(self,run,scan,event):
         try:
+            if run.get('kind')=='chat':
+                with self.lib.db() as db:
+                    run['learn']=run['learn'] and learning.enabled(db)
+                    run['habits']=learning.attempt(db,run,learning.recall)
+                    previous=conversation.history(db,run) if run['learn'] else []
+                signals=conversation.chat(run,previous,self._checkpoint,event)
+                with self.lib.db(True) as db:
+                    require(get_run(db,run['id'])['status']=='running','已停止')
+                    learning.attempt(db,run,learning.observe,semantic=signals)
+                    run['progress']='已回复'
+                    store(db,run,'done')
+                return
             if scan:
                 for i,sid in enumerate(run['sources'],1):
                     self._checkpoint(run,f'读取目录 {i} / {len(run["sources"])}')
@@ -288,6 +359,7 @@ class Explorations:
                 with self.lib.db(True) as db:
                     require(get_run(db,run['id'])['status']=='running','已停止')
                     notes = chief_memory.context(db,run)
+                    run['habits']=learning.attempt(db,run,learning.recall)
                 results,ask = chief.investigate(self.lib,run,self._checkpoint,event,notes)
             else:
                 tools = Explorer(self.lib,run['sources'])
@@ -295,6 +367,8 @@ class Explorations:
             with self.lib.db(True) as db:
                 require(get_run(db,run['id'])['status']=='running','已停止')
                 docs = evidence(self.lib,run,db)
+                if run.get('learn'):
+                    learning.attempt(db,run,learning.observe)
                 run.pop('previous_findings',None)
                 run.update(findings=results,ask=ask)
                 if ask:
