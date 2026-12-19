@@ -49,12 +49,19 @@ def environment(work):
     return dict(env,DIRECTOR_PIPE='placeholder',OPENCODE_DISABLE_MODELS_FETCH='1')
 
 
+class InvalidTool(ValueError):
+    def __init__(self, usage):
+        super().__init__('模型调用了未授权工具或工具格式不兼容。')
+        self.usage = usage
+
+
 def complete(route,messages,tools):
     """One model response. Do not follow redirects, forward provider errors or expose reasoning."""
     base,name = route
     require(list(profile.provider())==route,'模型配置已变化，请重新委托')
     key = profile.provider_key()
-    payload = dict(model=name,messages=messages,stream=False,temperature=0,max_tokens=2400)
+    project = any(t['name']=='list_project' for t in tools)
+    payload = dict(model=name,messages=messages,stream=False,temperature=0,max_tokens=6000 if project else 2400)
     if tools:
         payload['tools'] = [dict(type='function',function=t) for t in tools]
     if base.rstrip('/')=='https://api.deepseek.com':
@@ -87,10 +94,10 @@ def complete(route,messages,tools):
     require(choice.get('finish_reason') not in ('length','content_filter'),'模型输出被截断，无法提交结论。')
     require(isinstance(calls,list) and isinstance(content,str) and (calls or content.strip()),'模型没有返回工具动作或结论。')
     for call in calls:
-        require(isinstance(call,dict) and isinstance(call.get('function'),dict) and
+        if not (isinstance(call,dict) and isinstance(call.get('function'),dict) and
                 call['function'].get('name') in {t['name'] for t in tools} and
-                isinstance(call.get('id'),str) and isinstance(call['function'].get('arguments'),str),
-                '模型调用了未授权工具或工具格式不兼容。')
+                isinstance(call.get('id'),str) and isinstance(call['function'].get('arguments'),str)):
+            raise InvalidTool(tokens)
     return dict(message=dict(content=content,tool_calls=calls),usage=tokens)
 
 

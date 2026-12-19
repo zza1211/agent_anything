@@ -127,6 +127,27 @@ class Scheduler(unittest.TestCase):
             self.enqueue()
             self.assertIsNone(self.goal())
 
+    def test_blocked_review_rechecks_receipts_without_reissuing(self):
+        self.run_data.update(question='请修复 demo 的缺陷',_code=dict(alias='demo',snapshot='demo'),
+                             _delegate=dict(execute=True,kind='code'))
+        self.enqueue()
+        goal=self.goal()
+        receipt=dict(sha256='verified',inspection=dict(valid=True,meets=True),result={},start='a',finish='b')
+        goal.update(status='blocked',tasks=[dict(receipt,status='submitted')])
+        with self.lib.db(True) as db:
+            db.execute("UPDATE team_goals SET body=?,state='blocked'",(json.dumps(goal),))
+        command=dict(id=goal['id'],action='retry_review')
+        with patch.object(self.adapter,'collect',return_value=dict(receipt,sha256='changed')):
+            with self.assertRaises(ValueError):
+                self.engine.control(command)
+        self.assertEqual(self.goal()['status'],'blocked')
+        with patch.object(self.adapter,'collect',return_value=receipt):
+            self.engine.control(command)
+            with self.assertRaises(ValueError):
+                self.engine.control(command)
+        self.assertEqual(self.goal()['status'],'reviewing')
+        self.assertEqual(self.adapter.events,[])
+
     def test_misread_threshold_is_rejected(self):
         self.run_data['_delegate']['min_hits']=8
         with self.assertRaises(ValueError):

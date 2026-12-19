@@ -44,6 +44,8 @@ def chat(run,previous,checkpoint,cancel):
     policy=POLICY
     if run.get('team_enabled'):
         policy=POLICY.replace('当前是日常交流，不访问文件，不调用工具，不执行任何操作。','')+TEAM_POLICY
+    if run.get('_code'):
+        policy+='\n本次另有一个已授权项目 '+run['_code']['alias']+'。仅当用户明确要求执行该项目改码时，返回 reply 并附加 "delegate":{"execute":true,"kind":"code","min_hits":0}。团队可自行探索该 Python 快照、修复、在隔离环境跑回归并交付补丁。无需用户提供具体方案。仅咨询时不派工。'
     if run['learn'] and run['habits']:
         policy+=CORRECT
     context=dict(message=run['question'],history=previous,habits=run['habits'])

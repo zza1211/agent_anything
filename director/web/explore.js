@@ -200,7 +200,7 @@
     if(exploreShortcut)exploreShortcut.hidden=!(teamOn&&mode==='chat');
     if(chatContextRow)chatContextRow.hidden=mode!=='chat';
     if(pageFooter)pageFooter.textContent=teamOn?
-      '本机个人工作区　·　仅支持已授权可分享的文字研判与内置合成检索实验；明确交办的目标可能转交 Paperclip，可能产生费用。':
+      '本机个人工作区　·　支持已授权可分享的文字研判、内置合成检索实验及单独授权的 Python 代码修复；明确交办的目标可能转交 Paperclip，可能产生费用。':
       '本机个人工作区　·　自主探索只读资料，不派发研发任务。';
     if(noLearn)noLearn.title=teamOn?
       '只跳过这一轮的学习与同步；明确交办的目标仍可能转交 Paperclip 派单':
@@ -375,8 +375,11 @@
       if(ready){
         const model=targetLabel(snapshot.target);
         destination.textContent=teamOn?
-          (model?model+'　':'')+'将发送这句话、适用的记忆观察和最近最多 4 轮对话，可能产生模型费用。仅支持已授权可分享的文字研判与内置合成检索实验；明确交办的目标可能转交 Paperclip，只讨论不派单。':
+          (model?model+'　':'')+'将发送这句话、适用的记忆观察和最近最多 4 轮对话，可能产生模型费用。支持已授权可分享的文字研判、内置合成检索实验及单独授权的 Python 代码修复；明确交办的目标可能转交 Paperclip，只讨论不派单。':
           (model?model+'　':'')+'将向当前模型发送消息、适用的记忆观察和最多 4 轮对话。不读取目录，可能产生费用。';
+        if(teamOn&&teamData().project_alias){
+          destination.textContent+=' 改码时请点名项目 '+teamData().project_alias+'，相关代码与测试会发送给当前模型。';
+        }
       }else{
         let why=v2?error:str(snapshot.runtime_error||snapshot.error);
         if(!snapshot.target)why=why||'尚未选择模型';
@@ -1023,7 +1026,13 @@
     const artifact=str(task.artifact).trim();
     if(artifact){
       const {baseline,candidate,split}=task.evidence||{};
-      const score=baseline&&candidate?
+      const runs=Object.entries({baseline:'原版',regression:'回归',repro:'复现用例',additional:'独立反例',holdout:'额外验收'})
+        .filter(([key])=>Number.isInteger(task.evidence?.[key]?.ran))
+        .map(([key,label])=>{
+          const r=task.evidence[key];
+          return label+' '+r.ran+' 项'+(r.ok?'通过':'，失败 '+r.failures+'，错误 '+r.errors);
+        });
+      const score=runs.length?runs.join(' · ')+' · ':baseline&&candidate?
         (split==='confirm'?'复验':'开发')+'命中 '+baseline.hits+' → '+candidate.hits+' / '+candidate.total+' · ':'';
       const delivery=el('details','team-delivery',el('summary','',score+'查看成员交付'),
         el('p','team-artifact',el('span','team-artifact-label','产物：'),el('span','',artifact)));
@@ -1107,6 +1116,25 @@
     if(status==='paused')card.append(el('p','team-pause-hint',
       '已暂停：主脑的新动作已冻结；已派出的工单与在途执行不会因此自动停止，是否仍在运行需另行核对。'));
     const tasks=arr(goal.tasks).filter(task=>task&&typeof task==='object');
+    const reads=arr(goal.exploration).filter(event=>event.tool==='read_code');
+    if(reads.length)card.append(el('details','team-exploration',
+      el('summary','team-tasks-title','主脑查阅了 '+new Set(reads.map(event=>event.file)).size+' 个文件'),
+      ...reads.map(event=>el('div','',event.file+' · 第 '+event.start+' 至 '+(event.start+event.count-1)+' 行'))));
+    const approved=tasks.find(task=>task.id===goal.delivery&&task.status==='accepted'&&task.kind==='audit_code');
+    const patch=approved?.evidence?.patch;
+    if(status==='done'&&patch&&approved.evidence.meets){
+      const download=button('下载补丁和测试',()=>{
+        const url=URL.createObjectURL(new Blob([patch],{type:'text/plain;charset=utf-8'}));
+        const link=document.createElement('a');
+        link.href=url;
+        link.download='project-'+runNo+'.patch';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(url),10000);
+      },'team-download');
+      card.append(el('div','team-output',download,
+        el('span','','基于 '+str(approved.evidence.commit).slice(0,10)+' · 已独立复验，未合入原仓库')),
+        el('details','team-patch',el('summary','team-tasks-title','查看代码差异与回归测试'),el('pre','',patch)));
+    }
     const groups=taskGroups(tasks);
     if(groups.length){
       const reworks=tasks.filter(task=>Number(task.attempt)>1||str(task.rework_of).trim()).length;

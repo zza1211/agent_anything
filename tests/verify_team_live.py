@@ -52,14 +52,35 @@ def verify(home, run, require_rework=False):
         agents.add(result['agent'])
         issues.add(t['remote'])
         e = result['artifact']['evidence']
-        score = (f"{e['split']} {e['baseline']['hits']} -> {e['candidate']['hits']}/{e['candidate']['total']}"
-                 if e else 'study')
-        print(t['issue'], t['id'], t['worker'], result['model'], t['status'], score, t['start'], t['finish'])
+        if goal.get('code'):
+            check(t['params']['snapshot'] == goal['code']['snapshot'], '未使用目标的快照')
+            score = {name: (v['ran'], v['failures'], v['errors']) for name,v in e.items()
+                     if isinstance(v, dict) and 'ran' in v}
+        else:
+            score = (f"{e['split']} {e['baseline']['hits']} -> {e['candidate']['hits']}/{e['candidate']['total']}"
+                     if e else 'study')
+        print(t['issue'], t['id'], t['worker'], result.get('model','failed'), t['status'], score, t['start'], t['finish'])
     check(len(runs) == len(issues) == len(tasks), '重复运行或工单')
     overlap = any(a['result']['agent'] != b['result']['agent']
                   and max(a['start'], b['start']) < min(a['finish'], b['finish'])
                   for a in tasks for b in tasks)
-    if goal['experiment'] or require_rework:
+    if goal.get('code'):
+        audit = by_id[goal['delivery']]
+        winner = by_id[audit['source']]
+        red = by_id[winner['source']]
+        check(any(x['tool']=='read_code' for c in goal['cycles'] for x in c['exploration']), '缺少主脑查阅记录')
+        check([red['kind'], winner['kind'], audit['kind']] == ['reproduce','repair','audit_code']
+              and all(t['status']=='accepted' for t in (red,winner,audit))
+              and red['finish'] <= winner['start'] and winner['finish'] <= audit['start']
+              and winner['result']['agent'] != audit['result']['agent']
+              and red['result']['artifact']['proposal']['test'] == winner['params']['probe'] == audit['params']['probe']
+              and winner['result']['artifact']['proposal']['edits'] == audit['params']['edits'],
+              '独立复核未绑定到原始测试和通过的补丁')
+        if require_rework:
+            parent = by_id.get(winner['rework_of'])
+            check(parent and parent['status']=='rejected' and parent['finish'] <= winner['start'],
+                  '最终方案没有有效返工来源')
+    elif goal['experiment'] or require_rework:
         audits = [t for t in tasks if t['kind'] == 'verify']
         check(len(audits) == 1, '需要且仅允许一次复验')
         audit = audits[0]
@@ -81,6 +102,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('home', type=Path)
     parser.add_argument('run', type=int, help='聊天记录编号')
-    parser.add_argument('--require-rework', action='store_true', help='额外要求三个成员、并行运行和成功返工')
+    parser.add_argument('--require-rework', action='store_true', help='要求成功返工，检索实验还需验证三个成员并行协作')
     args = parser.parse_args()
     verify(args.home.resolve(), args.run, args.require_rework)

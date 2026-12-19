@@ -341,6 +341,9 @@ class Explorations:
                     previous=conversation.history(db,run) if run['learn'] else []
                     if self.team:
                         run['team_enabled']=True
+                        from .project_scope import authorization
+                        nonce=db.execute('SELECT nonce FROM investigations WHERE id=?',(run['id'],)).fetchone()[0]
+                        run['_code']=authorization(self.lib.home,run['question'],nonce)
                         if run.get('previous'):
                             parent=get_run(db,run['previous'])
                             if parent.get('goal_id'):

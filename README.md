@@ -1,5 +1,7 @@
 # Agent Anything · 主脑工作台
 
+**[统一主脑二期 · 真实项目改码](./director/PROJECT_WORK.md)**　授权指定 Git 快照后，在对话中交办 Python 修复目标。主脑查阅源码，通过 Paperclip 组织复现、修改和独立验收，工作台提供可审查的补丁和回归测试。
+
 **[统一主脑一期实测与启用说明](./director/TEAM_PHASE1.md)**　已接入真实 Paperclip。直接在主脑对话里交办技术研判或合成检索实验，主脑安排成员、验收、返工并汇报。
 
 **[Honcho 开放式学习一期实测](./director/HONCHO_PILOT.md)**　自托管 Honcho 从合成经历中发现新判断依据，OpenCode V2 在换名对照下选择方案并实际执行离线验收。含实验脚本、复核错误和调用成本。实验入口与日常数据隔离。

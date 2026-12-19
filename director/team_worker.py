@@ -107,7 +107,12 @@ def run_worker(spool,key):
         result=chief_runtime.complete(route,messages,[])
         usage.append(result['usage'])
         return result['message']['content']
-    artifact=produce(task,complete)
+    from . import project_work
+    if task['kind'] in project_work.ROLES:
+        artifact=project_work.produce(spool,task,route,usage,
+                                     lambda data:write_json(folder/'progress.json',data))
+    else:
+        artifact=produce(task,complete)
     require(usage and not indexer.SECRET.search(encode(artifact)),'invalid output')
     result=dict(run=run,agent=agent,issue=issue_id,request=digest(request),model=route[1],
                 usage=usage,artifact=artifact,finished=time.time())

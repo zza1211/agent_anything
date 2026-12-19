@@ -41,10 +41,12 @@ function initialGoals(){
         {id:'task-x', title:'采集对照样本', worker:'丙', attempt:1, issue:'PAP-111', status:'awaiting-review',
           url:'http://127.0.0.1:3100.evil.test/issues/PAP-111', reason:'等待授权', artifact:'样本清单'}]},
     {id:'goal-done', run:11, goal:'建立去重后的评测基线', status:'done',
+      delivery:'task-base',exploration:[{tool:'read_code',file:'calc.py',start:1,count:9}],
       summary:'最终结论：旧基线因训练集与验证集样本重复作废；已用去重数据重建基线并通过复核。',
       updated:1766065000,
       decisions:[{at:1766064000, action:'accept', reason:'独立复核确认去重后的基线可复现。'}],
       tasks:[{id:'task-base', title:'重建去重基线', worker:'丁', attempt:1, issue:'PAP-090', status:'accepted',
+        kind:'audit_code',evidence:{meets:true,commit:'1234567890ab',patch:'+<img src=x>',holdout:{ran:5,ok:true}},
         url:'http://127.0.0.1:3100/issues/PAP-090', reason:'复核通过', artifact:'baseline-v2 摘要'}]},
     {id:'goal-paused', run:10, goal:'探索去噪预处理路线', status:'paused',
       summary:'按你的要求先停一下，已保留旧产物。', updated:1766060000, decisions:[], tasks:[]},
@@ -259,6 +261,11 @@ async function openWindow(base){
     const cards = $$('#team-goals .team-card');
     assert.deepEqual(cards.map(card => card.dataset.teamGoal), ['goal-review','goal-done','goal-paused','goal-blocked']);
     const review = cards[0];
+    assert.ok(cards[1].textContent.includes('calc.py · 第 1 至 9 行'));
+    assert.ok(cards[1].textContent.includes('额外验收 5 项通过'));
+    assert.equal(cards[1].querySelector('.team-patch pre').textContent,'+<img src=x>');
+    assert.ok(cards[1].querySelector('.team-download'));
+    assert.equal(review.querySelector('.team-download'),null);
     assert.equal(review.dataset.teamStatus, 'reviewing');
     assert.ok(review.textContent.includes('验收中'));
     assert.ok(review.textContent.includes('候选 B 正在独立复验'));

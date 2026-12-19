@@ -124,14 +124,37 @@ def apply_plan(goal,plan,seen,limit):
     return g
 
 
-def decide(goal,cfg,cancel=None):
+def decide(goal,cfg,cancel=None,snap=None):
     cancel=cancel or threading.Event()
     tasks=goal['tasks']
     index={t['id']:t for t in tasks}
     overview=[{k:v for k,v in t.items() if k in ('id','issue','kind','params','worker','status','reason','source','rework_of','title','inspection')} for t in tasks]
     deliveries={t['id']:t['result']['artifact'] for t in tasks if t['status']=='submitted'}
-    prompt=encode(dict(goal=goal['goal'],deliveries=deliveries,min_hits=goal['min_hits'],experiment=goal['experiment'],
-                       remaining=cfg['max_tasks']-len(tasks),tasks=overview,available={k:SPEC[k] for k in ('space','baseline','metric')},previous=goal['summary']))
+    policy,tools,trace=POLICY,TOOLS,[]
+    if snap:
+        from . import project_plan,project_scope
+        policy,tools=project_plan.POLICY,TOOLS+project_scope.TOOLS
+        research=project_scope.Research(snap,trace)
+        if tasks:
+            policy+='\n本轮优先阅读 deliveries 和 inspection，信息足够就直接返回决定，不要重复扫描整个项目。'
+        if snap.get('acceptance'):
+            from .project_work import assertion_hints
+            policy+='\n核验阶段另有本机独立测试 holdout。若失败必须拒收核验单，指明失败行为，请实验员用原 reproduce 为 source，针对被拒的 audit_code 返工修复，再送独立核验。'
+            policy+=' assertion 是失败断言中可确定的期望和实际数值，以 expected 为目标，不可根据数字顺序猜测。若多次失败，应指派 diagnose 从原版与差异重新推理。'
+            for t in overview:
+                if 'result' in index[t['id']]:
+                    evidence=index[t['id']]['result']['artifact']['evidence']
+                    hint=assertion_hints(snap['acceptance'],evidence)
+                    if hint:
+                        t['assertion']=hint
+        overview=[{k:v for k,v in t.items() if k!='params'} for t in overview]
+        deliveries={key:{**a,'evidence':{k:v for k,v in a['evidence'].items() if k!='patch'}}
+                    for key,a in deliveries.items()}
+        prompt=encode(dict(goal=goal['goal'],deliveries=deliveries,tasks=overview,
+                           remaining=cfg['max_tasks']-len(tasks),previous=goal['summary']))
+    else:
+        prompt=encode(dict(goal=goal['goal'],deliveries=deliveries,min_hits=goal['min_hits'],experiment=goal['experiment'],
+                           remaining=cfg['max_tasks']-len(tasks),tasks=overview,available={k:SPEC[k] for k in ('space','baseline','metric')},previous=goal['summary']))
     seen=set(deliveries)
     usage=[]
     decision=None
@@ -142,8 +165,10 @@ def decide(goal,cfg,cancel=None):
         require(not cancel.is_set(),'计划已失效')
         op=req['op']
         if op=='init':
-            return dict(prompt=prompt,policy=POLICY,tools=TOOLS)
+            return dict(prompt=prompt,policy=policy,tools=tools)
         if op=='tool':
+            if snap and req['name']!='read_delivery':
+                return research.invoke(req['name'],req['args'])
             require(req['name']=='read_delivery','未知工具')
             tid=req['args'].get('id')
             item=index.get(tid)
@@ -155,17 +180,21 @@ def decide(goal,cfg,cancel=None):
             body=req['body']
             messages=body['messages']
             require(body.get('model')=='director' and messages[0]['role']=='system' and
-                    messages[0]['content'].startswith(POLICY) and messages[1]['content']==prompt and
-                    {t['function']['name'] for t in body.get('tools',[])}=={'read_delivery'},'SDK 上下文或工具不匹配')
-            messages[0]['content']=POLICY
+                    messages[0]['content'].startswith(policy) and messages[1]['content']==prompt and
+                    {t['function']['name'] for t in body.get('tools',[])}=={t['name'] for t in tools},'SDK 上下文或工具不匹配')
+            messages[0]['content']=policy
             require(not indexer.SECRET.search(encode(messages)),'证据含疑似凭据')
-            res=chief_runtime.complete(goal['route'],messages,TOOLS)
+            res=(research.respond(goal['route'],messages,tools,usage) if snap else
+                 chief_runtime.complete(goal['route'],messages,tools))
             usage.append(res['usage'])
             return res
         require(op=='answer','未知主脑动作')
         try:
             obj=profile.parse_model_json(req['answer'])
-            decision=apply_plan(goal,obj,seen,cfg['max_tasks'])
+            if snap:
+                decision=project_plan.apply(goal,obj,seen,cfg['max_tasks'],trace)
+            else:
+                decision=apply_plan(goal,obj,seen,cfg['max_tasks'])
         except (ValueError,TypeError,KeyError) as exc:
             error=str(exc) if type(exc) is ValueError else '请核对任务字段、类型与试验参数'
             require(error not in errors,'主脑重复生成无效决定。'+error)
@@ -174,6 +203,6 @@ def decide(goal,cfg,cancel=None):
 
     chief_runtime.converse(handle,cancel)
     require(decision is not None,'主脑没有完成决策')
-    decision['cycles'].append(dict(at=time.time(),seen=sorted(seen),usage=usage,
+    decision['cycles'].append(dict(at=time.time(),seen=sorted(seen),usage=usage,exploration=trace,
                                    model=goal['route'][1],runtime=chief_runtime.SDK))
     return decision
