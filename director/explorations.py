@@ -73,6 +73,7 @@ def evidence(lib,run,db):
 
 class Explorations:
     def __init__(self,lib,*,runtime=chief_runtime.SDK):
+        self.team = None
         self.lib = lib
         self.runtime = runtime
         self.events = {}
@@ -106,7 +107,8 @@ class Explorations:
                 runs.append(run)
             memories = chief_memory.entries(db)
             observations = learning.state(db)
-        return dict(runs=runs,memories=memories,learning=observations,**route(),**chief_runtime.status())
+            team=self.team.state(db) if self.team else None
+        return dict(runs=runs,memories=memories,learning=observations,team=team,**route(),**chief_runtime.status())
 
     def _authorize(self,db,req):
         sources,labels,warnings = [],[],[]
@@ -337,9 +339,21 @@ class Explorations:
                     run['learn']=run['learn'] and learning.enabled(db)
                     run['habits']=learning.attempt(db,run,learning.recall)
                     previous=conversation.history(db,run) if run['learn'] else []
+                    if self.team:
+                        run['team_enabled']=True
+                        if run.get('previous'):
+                            parent=get_run(db,run['previous'])
+                            if parent.get('goal_id'):
+                                run['goal_id']=parent['goal_id']
+                                row=db.execute('SELECT body FROM team_goals WHERE id=?',(parent['goal_id'],)).fetchone()
+                                if row and run['learn'] and parent.get('learn'):
+                                    goal=json.loads(row['body'])
+                                    run['_team_context']=[{k:goal[k] for k in ('goal','status','summary')}]
                 corrections=conversation.chat(run,previous,self._checkpoint,event)
                 with self.lib.db(True) as db:
                     require(get_run(db,run['id'])['status']=='running','已停止')
+                    if self.team:
+                        self.team.enqueue(db,run)
                     learning.attempt(db,run,learning.observe,corrections=corrections)
                     run['progress']='已回复'
                     store(db,run,'done')

@@ -28,6 +28,9 @@ class Workspace:
         self.profile = Profile(home or board.j.home)
         learning.configure(self.profile.lib)
         self.explorations = Explorations(self.profile.lib)
+        from .team import open_team
+        self.team=open_team(self.profile.lib) if board else None
+        self.explorations.team=self.team
         self._lock = threading.Lock()
         self._cached = None
         self._until = 0
@@ -50,6 +53,9 @@ class Workspace:
             try:
                 if path=='/api/profile/explore':
                     return self.explorations.start(data)
+                if path=='/api/profile/team':
+                    require(self.team,'未绑定团队')
+                    return self.team.control(data)
                 if path=='/api/profile/chat':
                     return self.explorations.chat(data)
                 if path=='/api/profile/remove-chat':
@@ -65,6 +71,7 @@ class Workspace:
                 raise ValueError('无法访问本地目录或数据库，请核对路径与权限') from None
         require(self.board,'当前仅开启认知档案')
         if path=='/api/goals':
+            require(not self.team,'已切换统一主脑。请在首页对话中交办目标。')
             result = self.board.submit(data)
         elif path=='/api/rules':
             result = dict(ok=True,id=self.board.j.feedback(data))
@@ -113,6 +120,11 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/profile/confirmed':
                     return self.send(200,dict(cards=[{k:r[k] for k in ('id','kind','body','revision')}
                         for r in app.profile.lib.cards('confirmed')]))
+                if path=='/work' and app.team:
+                    self.send_response(302)
+                    self.send_header('Location','/#team')
+                    self.end_headers()
+                    return
                 if path in STATIC:
                     file,mime = STATIC[path]
                     return self.send(200,(WEB/file).read_bytes(),mime)
@@ -155,6 +167,8 @@ if __name__=='__main__':
     args = parser.parse_args()
     with create(args.home,args.port,args.profile_only) as http:
         stop = threading.Event()
+        if http.app.team:
+            threading.Thread(target=http.app.team.run,args=(stop,),daemon=True).start()
         from .reflection import Worker
         threading.Thread(target=Worker(http.app.profile.lib).run,args=(stop,),daemon=True).start()
         def monitor():

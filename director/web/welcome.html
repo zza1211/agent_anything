@@ -42,6 +42,9 @@
             <button id="new-chat" type="button" class="link" disabled>开始新对话</button>
           </div>
         </form>
+        <div class="commission-links">
+          <button type="button" id="explore-shortcut" class="link" hidden>只看看已授权目录？用目录探索快捷方式 →</button>
+        </div>
         <small id="destination"></small>
         <small id="learn-hint"></small>
         <small id="runtime-note" role="status" hidden></small>
@@ -55,6 +58,13 @@
           <p>日常交流不需要指定目录，也不会读取目录或执行任务。发送内容是你的这句话和最近最多 4 轮对话，会交给当前模型处理，可能产生费用。如果上一句理解有误，下一句直接纠正即可。</p>
           <p>记忆服务已连接且持续学习开启时，新授权的日常交流、目录探索和工作目标内容会同步到独立的 Honcho 记忆服务，在后台形成可回溯的观察；默认只同步新授权内容，不会补传旧记录。同步与反思可能产生模型费用，学习不会授予新的目录或任务权限。</p>
           <p>勾选“这次不学习”只跳过本轮同步与学习，消息仍保存在本机。停用会停止后续同步与参考，但不会删除已经同步到远端的内容，远端清理会单独排队。</p>
+        </details>
+        <details id="team-chat-help" hidden><summary>主脑对话说明</summary>
+          <p>在这里用同一个入口提问、讨论方案、交办目标、询问进展或纠正方向。一个目标说一次即可：主脑会根据你的话和已有授权，自己判断是只讨论，还是推进为可验收的目标。只讨论不派单；明确交办后，主脑会按需安排工作、把工作项转交本机 Paperclip 派给执行成员，并在成员交付后核对证据，自动验收、要求返工或继续推进。</p>
+          <p>当前仅支持<b>已授权可分享的文字研判</b>与<b>内置合成检索实验</b>：可以分析获准读取的文字材料，在隔离的合成数据上做检索实验。请只提供有权分享的内容，不要放入凭据或隐私；这不代表主脑可以任意操作本机、读取任意文件、执行命令或访问外部网络。</p>
+          <p>明确交办的目标可能转交本机 Paperclip，由执行成员调用模型和工具推进，模型调用与执行都可能产生费用；超出授权的共享、发送、部署、合入或扩大资源仍需你另行决定。</p>
+          <p>勾选“这次不学习”只表示本轮不同步到记忆服务、不用于形成新的观察，<b>不学习不等于不派单</b>：本轮若明确交办且符合授权，主脑仍可能创建目标并转交 Paperclip。停用持续学习同样只影响学习，不改变已授权的派工。</p>
+          <p>下方“主脑目标”任务卡展示主脑账本中的真实进度、拒收原因、返工尝试与最终结论；对话里的“接单回执”只表示收到，不等于完成或验收通过。暂停只冻结主脑的新动作：已派出的工单和在途执行不会因此自动停止，是否仍在运行需要另行核对。想只整理已授权目录，可用上方“目录探索”快捷方式，它不会派工。</p>
         </details>
       </div>
       <svg viewBox="0 0 350 230" aria-hidden="true" class="art">
@@ -75,6 +85,17 @@
       </svg>
     </div>
     <div id="investigations"></div>
+    <section id="team" class="team-section" aria-labelledby="team-title" hidden>
+      <div class="team-head">
+        <div>
+          <h2 id="team-title">主脑目标</h2>
+          <small id="team-summary"></small>
+        </div>
+      </div>
+      <p id="team-note" class="team-note">主脑会自己判断只讨论还是推进目标，并把真实进度、拒收原因、返工与最终结论记在这里。暂停只冻结主脑的新动作：已派出的工单和在途执行不会因此自动停止，是否仍在运行需要另行核对。</p>
+      <div id="team-notice" class="team-notice" role="status" hidden></div>
+      <div id="team-goals"></div>
+    </section>
     <section id="learning" class="learning-section" aria-labelledby="learning-title" hidden>
       <div class="line learning-head">
         <div>
@@ -130,7 +151,7 @@
     <p>推断只供核对。已确认的认知可以在分析材料或交办目标时按需附带。</p>
     <div class="row" id="status"></div><div id="records"></div>
   </section>
-  <footer>本机个人工作区　·　自主探索只读资料，不派发研发任务。</footer>
+  <footer id="page-footer">本机个人工作区　·　自主探索只读资料，不派发研发任务。</footer>
 </main>
 <dialog id="modal" aria-labelledby="title">
   <div class="line"><h2 id="title"></h2><button id="close" aria-label="关闭">×</button></div>

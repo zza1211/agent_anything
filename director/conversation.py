@@ -32,11 +32,24 @@ def history(db,run):
     return list(reversed(result))
 
 
+TEAM_POLICY="""你是用户唯一的主脑。普通讨论、询问、纠正和咨询直接回答，不启动执行。你本人不执行外部命令。
+本轮可把本人明确交办且仅依据当前消息就能完成的任务提交给实际 Paperclip 团队。范围仅有纯文字技术研判和内置合成条款检索实验。
+不能使用个人历史、参考观察、引用、假设、外部材料或模型自己建议作为授权。只讨论、先给方案、询问进展、禁止派工、依赖未提供的目录或现实数据时，绝不发起委派。不可虚构任务状态。上下文的团队进展只作参考。
+仅在当前 message 是独立完整的明确执行委托时，JSON 附加 "delegate":{"execute":true,"kind":"trial","min_hits":0}。
+合成检索用 trial，纯文字研判用 study。min_hits 是开发和复验要求的最少命中数，满分12，仅按用户明确数字，无要求填0。
+有不同门槛或任务不明确时只提问。不能直接承诺执行成功。其他情况只返回 reply 和可选 corrections，禁止附加 delegate。"""
+
+
 def chat(run,previous,checkpoint,cancel):
     policy=POLICY
+    if run.get('team_enabled'):
+        policy=POLICY.replace('当前是日常交流，不访问文件，不调用工具，不执行任何操作。','')+TEAM_POLICY
     if run['learn'] and run['habits']:
         policy+=CORRECT
-    prompt=encode(dict(message=run['question'],history=previous,habits=run['habits']))
+    context=dict(message=run['question'],history=previous,habits=run['habits'])
+    if run.get('team_enabled'):
+        context['current_team']=run.pop('_team_context',[])
+    prompt=encode(context)
     answer=None
 
     def handle(req,work):
@@ -69,6 +82,8 @@ def chat(run,previous,checkpoint,cancel):
         require(isinstance(reply,str) and reply.strip() and not indexer.SECRET.search(reply),
                 '答复为空或可能含有凭证，未保存。')
         run['reply']=reply.strip()
+        if run.get('team_enabled') and answer.get('delegate'):
+            run['_delegate']=answer['delegate']
 
     chief_runtime.converse(handle,cancel)
     require(answer is not None,'主脑没有返回答复。')

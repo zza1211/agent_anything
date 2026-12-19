@@ -6,7 +6,9 @@
   const offlineOption=$('offline-option'), noLearn=$('no-learn'), learnHint=$('learn-hint');
   const modeButtons=Array.from(document.querySelectorAll('.mode-switch [data-mode]'));
   const chatContextRow=$('chat-context-row'), chatContext=$('chat-context'), newChatButton=$('new-chat');
-  const exploreHelp=$('explore-help'), chatHelp=$('chat-help');
+  const exploreHelp=$('explore-help'), chatHelp=$('chat-help'), teamChatHelp=$('team-chat-help');
+  const exploreShortcut=$('explore-shortcut'), pageFooter=$('page-footer');
+  const teamSection=$('team'), teamGoalsHost=$('team-goals'), teamSummary=$('team-summary'), teamNoticeEl=$('team-notice');
   const learningSection=$('learning'), learningToggle=$('learning-toggle'), learningList=$('learning-list');
   const learningSummary=$('learning-summary'), learningNote=$('learning-note');
   const learningStatus=$('learning-status'), learningError=$('learning-error');
@@ -18,6 +20,15 @@
     cancelled:'已停止',interrupted:'已中断'};
   const learningStatusLabels={active:'正在参考',candidate:'候选线索（未确认）',
     uncertain:'存疑（待核实）',paused:'已暂停',dismissed:'已忽略'};
+  const TEAM_ACTIVE=new Set(['planning','running','reviewing']);
+  const goalStatusLabels={planning:'规划中',running:'进行中',reviewing:'验收中',done:'已完成',
+    blocked:'已阻塞',paused:'已暂停'};
+  const taskStatusLabels={pending:'待开始',queued:'排队中',draft:'待派发',planned:'待派发',ready:'待开始',
+    running:'执行中',in_progress:'执行中',working:'执行中',submitted:'已提交',delivered:'已交付',
+    review:'待验收',reviewing:'验收中',accepted:'已验收',approved:'已通过',passed:'已通过',
+    rejected:'已拒收',declined:'已拒收',rework:'需返工',returned:'需返工',blocked:'已阻塞',
+    waiting:'等待中',paused:'已暂停',done:'已完成',completed:'已完成',failed:'执行失败',
+    cancelled:'已停止',stopped:'已停止'};
   const COPY={
     explore:{
       headline:'最近的工作，从哪里看起？',
@@ -30,10 +41,18 @@
       intro:'不用指定目录。把最近在想的、拿不准的事写下来。想纠正上一句，直接接着说就好。',
       placeholder:'例如：帮我理一理今天最该先推进的事。',
       aria:'写下想聊的内容'
+    },
+    teamChat:{
+      headline:'一个目标，说一次就好。',
+      intro:'把目标、问题或纠正直接写在这里。主脑会判断只讨论还是推进：只讨论不派单；明确交办后可能转交 Paperclip 执行，成员交付后由主脑核对证据、自动验收或返工。',
+      placeholder:'例如：先读我授权的项目材料，找出漏检的主要原因；可以在内置合成检索实验里试，别动线上。',
+      aria:'告诉主脑目标、问题或纠正'
     }
   };
   let snapshot, last='', pollTimer, request=0, attempt=null, sending=false;
-  let mode='explore', learningBusy=false, learningKey='', learningStatusKey='';
+  let mode='explore', modePicked=false, teamDefaultApplied=false, learningBusy=false, learningKey='', learningStatusKey='';
+  let teamNotice='', teamNoticeWarn=false, teamHashScrolled=false;
+  const teamBusy=new Set();
   const pendingChatIds=new Set(), knownChatStatus=new Map(), chatContinuations=new Map();
   const priorLearningStatus=new Map();
 
@@ -57,6 +76,7 @@
     try{
       const saved=Object.fromEntries(drafts);
       saved.__mode=mode;
+      saved.__modePicked=modePicked;
       saved.__instruction=instructions.explore;
       saved.__instructionChat=instructions.chat;
       sessionStorage.setItem(STORE,JSON.stringify(saved));
@@ -68,10 +88,11 @@
       if(!saved||typeof saved!=='object'||Array.isArray(saved))return;
       instructions.explore=typeof saved.__instruction==='string'?saved.__instruction:'';
       instructions.chat=typeof saved.__instructionChat==='string'?saved.__instructionChat:'';
+      modePicked=saved.__modePicked===true;
       mode=saved.__mode==='chat'?'chat':'explore';
       field.value=instructions[mode];
       for(const [key,value] of Object.entries(saved)){
-        if(key==='__mode'||key==='__instruction'||key==='__instructionChat')continue;
+        if(key==='__mode'||key==='__modePicked'||key==='__instruction'||key==='__instructionChat')continue;
         drafts.set(key,value);
       }
     }catch{}
@@ -110,27 +131,86 @@
   host.addEventListener('change',event=>storeNodeDraft(event.target));
   field.addEventListener('input',flushDrafts);
 
+  function teamData(){
+    const team=snapshot&&snapshot.team;
+    return team&&typeof team==='object'?team:null;
+  }
+  function teamEnabled(){
+    const team=teamData();
+    return !!team&&team.enabled===true;
+  }
+  function teamGoals(){
+    return teamEnabled()?arr(teamData().goals).filter(goal=>goal&&typeof goal==='object'):[];
+  }
+  function teamActive(){
+    return teamEnabled()&&teamGoals().some(goal=>TEAM_ACTIVE.has(str(goal.status)));
+  }
+  function goalForRun(id){
+    if(!teamEnabled()||id===undefined||id===null)return null;
+    return teamGoals().find(goal=>sameId(goal.run,id))||null;
+  }
+  function goalForChatRun(run){
+    if(!run||typeof run!=='object'||!teamEnabled())return null;
+    return goalForRun(run.id)||(str(run.goal_id)?
+      teamGoals().find(goal=>sameId(goal.id,run.goal_id))||null:null);
+  }
+  function safeIssueUrl(value){
+    const raw=str(value).trim();
+    if(!raw.startsWith('http://127.0.0.1:3100/'))return '';
+    try{
+      const parsed=new URL(raw);
+      if(parsed.protocol!=='http:'||parsed.hostname!=='127.0.0.1'||parsed.port!=='3100')return '';
+      if(!parsed.pathname.startsWith('/')||parsed.username||parsed.password)return '';
+      return parsed.href;
+    }catch{return '';}
+  }
+  function timeText(value){
+    const stamp=Number(value);
+    return Number.isFinite(stamp)&&stamp>0?date(stamp):'';
+  }
+  function applyTeamDefault(){
+    if(!teamEnabled()||modePicked||teamDefaultApplied)return;
+    teamDefaultApplied=true;
+    if(mode==='chat')return;
+    flushDrafts();
+    mode='chat';
+    field.value=instructions.chat;
+    applyModeUI();
+  }
+
   function applyModeUI(){
-    const copy=COPY[mode]||COPY.explore;
+    const teamOn=teamEnabled();
+    const copy=mode==='chat'&&teamOn?COPY.teamChat:(COPY[mode]||COPY.explore);
     if(headline)headline.textContent=copy.headline;
     if(commissionIntro)commissionIntro.textContent=copy.intro;
     field.placeholder=copy.placeholder;
     field.setAttribute('aria-label',copy.aria);
+    document.body.classList.toggle('team-enabled',teamOn);
     modeButtons.forEach(btn=>{
       const on=btn.dataset.mode===mode;
       btn.classList.toggle('active',on);
       btn.setAttribute('aria-pressed',on?'true':'false');
       btn.disabled=!!sending;
+      if(btn.dataset.mode==='chat')btn.textContent=teamOn?'主脑对话':'日常交流';
     });
     if(offlineOption)offlineOption.hidden=mode==='chat';
     if(exploreHelp)exploreHelp.hidden=mode==='chat';
-    if(chatHelp)chatHelp.hidden=mode!=='chat';
+    if(chatHelp)chatHelp.hidden=mode!=='chat'||teamOn;
+    if(teamChatHelp)teamChatHelp.hidden=mode!=='chat'||!teamOn;
+    if(exploreShortcut)exploreShortcut.hidden=!(teamOn&&mode==='chat');
     if(chatContextRow)chatContextRow.hidden=mode!=='chat';
+    if(pageFooter)pageFooter.textContent=teamOn?
+      '本机个人工作区　·　仅支持已授权可分享的文字研判与内置合成检索实验；明确交办的目标可能转交 Paperclip，可能产生费用。':
+      '本机个人工作区　·　自主探索只读资料，不派发研发任务。';
+    if(noLearn)noLearn.title=teamOn?
+      '只跳过这一轮的学习与同步；明确交办的目标仍可能转交 Paperclip 派单':
+      '这一轮不同步，也不用于形成新的观察';
     updateChatContext();
   }
   function switchMode(next){
     if(next===mode||sending||(next!=='explore'&&next!=='chat'))return;
     flushDrafts();
+    modePicked=true;
     mode=next;
     field.value=instructions[mode];
     applyModeUI();
@@ -255,32 +335,29 @@
     if(!learnHint)return;
     const learning=learningData();
     const engine=learningEngine(learning), off=!!learning&&learning.enabled===false;
+    let hint;
     if(off){
-      learnHint.textContent=engine==='honcho'?
+      hint=engine==='honcho'?
         '持续学习已停用：新内容不再同步到 Honcho 记忆服务，也不会形成或参考新的观察；已同步的远端内容不会自动删除。':
         engine==='offline'?'持续学习已停用，记忆服务当前离线：新内容不会同步或积累。':
           '持续学习已关闭：新交流不会用于学习，已有记录仍可查看。';
-      return;
-    }
-    if(noLearn.checked){
-      learnHint.textContent=engine==='honcho'?
+    }else if(noLearn.checked){
+      hint=engine==='honcho'?
         '仅本轮不学习：本轮内容不会同步到 Honcho 记忆服务，也不会形成新的观察；消息仍保存在本机。':
         '仅本轮不学习：本轮内容不会用于形成新的观察；消息仍保存在本机。';
-      return;
+    }else if(engine==='offline'){
+      hint='记忆服务当前离线：新内容不会同步，也不会积累新的观察。';
+    }else if(engine==='honcho'){
+      hint='本轮内容会按当前授权范围同步到 Honcho 记忆服务并在后台反思，可能产生费用；默认只同步新授权内容，不补传旧记录，也不会扩大访问权限。';
+    }else{
+      hint='同一模型可在日常交流与目录探索中参考已核对的观察；候选与存疑观察只是线索，不是事实。';
     }
-    if(engine==='offline'){
-      learnHint.textContent='记忆服务当前离线：新内容不会同步，也不会积累新的观察。';
-      return;
-    }
-    if(engine==='honcho'){
-      learnHint.textContent='本轮内容会按当前授权范围同步到 Honcho 记忆服务并在后台反思，可能产生费用；默认只同步新授权内容，不补传旧记录，也不会扩大访问权限。';
-      return;
-    }
-    learnHint.textContent='同一模型可在日常交流与目录探索中参考已核对的观察；候选与存疑观察只是线索，不是事实。';
+    learnHint.textContent=hint+(teamEnabled()?
+      '　不学习不等于不派单：勾选“这次不学习”只跳过本轮学习与同步，主脑仍会按你的目标与授权判断是否派工。':'');
   }
   function renderRoute(){
     if(!snapshot)return;
-    const available=modelAvailable(), v2=v2State(), error=runtimeError();
+    const available=modelAvailable(), v2=v2State(), error=runtimeError(), teamOn=teamEnabled();
     if(runtimeNote){runtimeNote.hidden=!error;runtimeNote.textContent=error;}
     const chat=mode==='chat';
     if(offlineOption)offlineOption.hidden=chat;
@@ -294,15 +371,18 @@
     if(chat){
       const ready=chatAvailable();
       launch.disabled=sending||running||!ready;
-      launch.textContent=running?'主脑思考中…':sending?'正在发送…':'发送给主脑 →';
+      launch.textContent=running?'主脑思考中…':sending?'正在发送…':teamOn?'交给主脑 →':'发送给主脑 →';
       if(ready){
         const model=targetLabel(snapshot.target);
-        destination.textContent=(model?model+'　':'')+'将向当前模型发送消息、适用的记忆观察和最多 4 轮对话。不读取目录，可能产生费用。';
+        destination.textContent=teamOn?
+          (model?model+'　':'')+'将发送这句话、适用的记忆观察和最近最多 4 轮对话，可能产生模型费用。仅支持已授权可分享的文字研判与内置合成检索实验；明确交办的目标可能转交 Paperclip，只讨论不派单。':
+          (model?model+'　':'')+'将向当前模型发送消息、适用的记忆观察和最多 4 轮对话。不读取目录，可能产生费用。';
       }else{
         let why=v2?error:str(snapshot.runtime_error||snapshot.error);
         if(!snapshot.target)why=why||'尚未选择模型';
         else if(snapshot.ready!==true)why=why||'模型尚未就绪';
-        destination.textContent=(why?why.replace(/[。.]?$/,'')+'。':'')+'日常交流需先选择可用模型并等待就绪，不能使用仅本机模式。';
+        destination.textContent=(why?why.replace(/[。.]?$/,'')+'。':'')+
+          (teamOn?'主脑对话需先配置可用模型并等待就绪，不能使用仅本机模式。':'日常交流需先选择可用模型并等待就绪，不能使用仅本机模式。');
       }
     }else{
       launch.disabled=sending||running||(!offline.checked&&!available);
@@ -318,7 +398,8 @@
       }else{
         const model=targetLabel(snapshot.target);
         destination.textContent=(model?model+'　':'')+
-          '提交即允许发送委托、授权目录的相对文件名和片段、适用的记忆观察、本人补充与本次回复，可能产生费用。';
+          '提交即允许发送委托、授权目录的相对文件名和片段、适用的记忆观察、本人补充与本次回复，可能产生费用。'+
+          (teamOn?'目录探索只整理与研判已授权目录，不派单。':'');
       }
     }
     modeButtons.forEach(btn=>{btn.disabled=!!sending;});
@@ -484,16 +565,29 @@
   }
   function chatReport(r){
     const status=chatStatusLabels[r.status]||str(r.status)||'状态未知';
+    const goal=goalForChatRun(r), teamOn=teamEnabled();
     const meta=el('small','');
     const updated=Number(r.updated);
     if(Number.isFinite(updated)&&updated>0)meta.append(date(updated)+'　');
     meta.append(el('span','tag status-tag',status));
-    const box=el('div','box report chat-report',line(el('h3','','日常交流'),meta));
+    const box=el('div','box report chat-report',line(el('h3','',teamOn?'主脑对话':'日常交流'),meta));
     box.append(el('div','chat-turn chat-question',
       el('span','chat-role','你'),el('div','chat-text',str(r.question))));
     const reply=str(r.reply);
-    if(reply)box.append(el('div','chat-turn chat-reply',
-      el('span','chat-role','主脑'),el('div','chat-text',reply)));
+    if(reply)box.append(el('div','chat-turn chat-reply'+(goal?' chat-receipt':''),
+      el('span','chat-role',goal?'接单回执':'主脑'),el('div','chat-text',reply)));
+    if(goal){
+      const note=el('div','chat-receipt-note',
+        el('span','','这只是接单回执，不是最终结论。真实进度、验收、返工与最终结论以下方「主脑目标」任务卡为准。 '));
+      const jump=button('查看任务卡 ↓',()=>{
+        const card=Array.from(document.querySelectorAll('#team-goals [data-team-goal]'))
+          .find(node=>node.dataset.teamGoal===idKey(goal.id));
+        if(card)card.scrollIntoView?.({block:'center'});
+      },'link');
+      jump.dataset.teamJump=idKey(goal.id);
+      note.append(jump);
+      box.append(note);
+    }
     if(r.status==='running'){
       box.append(el('div','chat-waiting',str(r.progress)||'正在思考，先不用重复发送。'));
       const stop=button('停止回复',async()=>{
@@ -502,7 +596,8 @@
       stop.dataset.action='stop';
       box.append(row(stop));
     }else{
-      if(r.status==='done'&&!reply)box.append(para('这次没有收到答复，可以再发一次。'));
+      if(r.status==='done'&&!reply&&!goal)box.append(para('这次没有收到答复，可以再发一次。'));
+      if(r.status==='done'&&!reply&&goal)box.append(para('已记入主脑目标，尚无接单回执；进度与结论请以任务卡为准。'));
       if(r.status!=='done'&&str(r.progress))box.append(para(str(r.progress)));
       box.append(button('删除这段对话',()=>show('删除整段对话？',
         para('这会移除本机保存的该段对话和关联的学习依据。已发送给模型的内容无法收回。'),
@@ -865,11 +960,257 @@
     }catch(e){failure(e);}
   }
 
+  function taskRejected(status){
+    return /reject|refus|declin|return|rework|retry|fail|拒|驳回|退回|返工|未通过/i.test(str(status));
+  }
+  function taskGroups(tasks){
+    const groups=new Map();
+    arr(tasks).forEach((task,index)=>{
+      if(!task||typeof task!=='object')return;
+      const rawId=idKey(task.id), key=rawId?'id:'+rawId:'one:'+index;
+      let group=groups.get(key);
+      if(!group){group={id:rawId,title:'',rows:[]};groups.set(key,group);}
+      group.rows.push({task,index});
+      if(!group.title)group.title=str(task.title).trim();
+    });
+    const list=[];
+    for(const group of groups.values()){
+      group.rows.sort((a,b)=>{
+        const an=Number(a.task.attempt), bn=Number(b.task.attempt);
+        const av=Number.isFinite(an)?an:Number.MAX_SAFE_INTEGER;
+        const bv=Number.isFinite(bn)?bn:Number.MAX_SAFE_INTEGER;
+        return av-bv||a.index-b.index;
+      });
+      group.title=group.title||str(group.rows[0].task.title).trim()||'未命名工作项';
+      list.push(group);
+    }
+    return list;
+  }
+  function reasonLabel(status,hasLater){
+    const s=str(status).toLowerCase();
+    if(/reject|refus|declin|return|拒|驳回|退回|未通过/.test(s))return '拒收原因';
+    if(/rework|retry|返工/.test(s))return '返工原因';
+    return hasLater?'该次未通过原因':'原因';
+  }
+  function taskAttemptNode(task,hasLater){
+    const rawStatus=str(task.status).trim();
+    const mapped=taskStatusLabels[rawStatus.toLowerCase()];
+    const head=el('div','team-attempt-head');
+    const attempt=Number(task.attempt);
+    if(Number.isFinite(attempt)&&attempt>0)head.append(el('span','team-attempt-no','第 '+Math.trunc(attempt)+' 次尝试'));
+    const state=el('span','team-task-state'+(taskRejected(rawStatus)?' is-rejected':''),mapped||rawStatus||'状态未知');
+    if(mapped){state.append(el('code','',rawStatus));state.title='原始状态：'+rawStatus;}
+    head.append(state);
+    const worker=str(task.worker).trim();
+    if(worker)head.append(el('span','team-worker','成员 '+worker));
+    const issue=str(task.issue).trim(), url=safeIssueUrl(task.url);
+    if(issue||url){
+      const wrap=el('span','team-issue');
+      if(url){
+        const link=el('a','team-issue-link',issue||'查看工单');
+        link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+        link.title='在本机 Paperclip 打开工单（新窗口）';
+        wrap.append('工单 ',link,' ↗');
+      }else{
+        wrap.append('工单 ',el('span','',issue||'未提供链接'));
+      }
+      head.append(wrap);
+    }
+    const node=el('li','team-attempt',head);
+    const reason=str(task.reason).trim();
+    if(reason)node.append(el('p','team-reason',
+      el('span','team-reason-label',reasonLabel(rawStatus,hasLater)+'：'),el('span','',reason)));
+    const artifact=str(task.artifact).trim();
+    if(artifact){
+      const {baseline,candidate,split}=task.evidence||{};
+      const score=baseline&&candidate?
+        (split==='confirm'?'复验':'开发')+'命中 '+baseline.hits+' → '+candidate.hits+' / '+candidate.total+' · ':'';
+      const delivery=el('details','team-delivery',el('summary','',score+'查看成员交付'),
+        el('p','team-artifact',el('span','team-artifact-label','产物：'),el('span','',artifact)));
+      delivery.dataset.delivery=task.id;
+      node.append(delivery);
+    }
+    return node;
+  }
+  function taskGroupNode(group){
+    const box=el('section','team-task');
+    const head=el('div','team-task-head',el('h4','team-task-title',group.title));
+    if(group.rows.length>1)head.append(el('small','team-rework','共 '+group.rows.length+' 次尝试 · 返工轨迹'));
+    else if(Number(group.rows[0].task.attempt)>1||str(group.rows[0].task.rework_of).trim())
+      head.append(el('small','team-rework','返工尝试'));
+    box.append(head);
+    const list=el('ol','team-attempts');
+    group.rows.forEach((row,index)=>list.append(taskAttemptNode(row.task,index<group.rows.length-1)));
+    box.append(list);
+    return box;
+  }
+  function teamDecisions(raw){
+    const items=arr(raw).filter(item=>item&&typeof item==='object');
+    if(!items.length)return null;
+    const timed=items.every(item=>Number.isFinite(Number(item.at))&&Number(item.at)>0);
+    const ordered=timed?items.map((item,index)=>({item,index}))
+      .sort((a,b)=>Number(a.item.at)-Number(b.item.at)||a.index-b.index).map(entry=>entry.item):items;
+    const box=el('details','team-decisions');
+    box.append(el('summary','','决策记录 '+ordered.length+' 条'));
+    const list=el('ol','team-decision-list');
+    for(const item of ordered){
+      const at=timeText(item.at), action=str(item.action).trim(), reason=str(item.reason).trim();
+      const row=el('li','team-decision');
+      if(at)row.append(el('time','',at));
+      if(action)row.append(el('span','team-decision-action',action));
+      if(reason)row.append(el('span','team-decision-reason',reason));
+      if(row.childNodes.length)list.append(row);
+    }
+    if(list.childNodes.length)box.append(list);
+    return box;
+  }
+  function teamCard(goal){
+    const status=str(goal.status).trim();
+    const known=Object.prototype.hasOwnProperty.call(goalStatusLabels,status);
+    const card=el('article','team-card is-'+(known?status:'unknown'));
+    if(goal.id!==undefined&&goal.id!==null)card.dataset.teamGoal=idKey(goal.id);
+    card.dataset.teamStatus=status;
+    const meta=el('div','team-card-meta',
+      el('span','team-state state-'+(known?status:'unknown'),known?goalStatusLabels[status]:(status||'状态未知')));
+    const metaBits=[];
+    if(str(goal.id).trim())metaBits.push('目标 '+str(goal.id).trim());
+    const runNo=Number(goal.run);
+    if(Number.isFinite(runNo)&&runNo>0)metaBits.push('来自对话 #'+Math.trunc(runNo));
+    const updated=timeText(goal.updated);
+    if(updated)metaBits.push('更新于 '+updated);
+    if(metaBits.length)meta.append(el('span','',metaBits.join(' · ')));
+    const actions=el('div','team-card-actions');
+    const key=idKey(goal.id);
+    if(key){
+      const busy=teamBusy.has(key);
+      const controlAction=status==='paused'?'resume':TEAM_ACTIVE.has(status)?'pause':'';
+      if(controlAction){
+        const control=button(busy?'处理中…':controlAction==='pause'?'暂停目标':'继续目标',
+          teamAction(goal,controlAction),controlAction==='pause'?'team-pause':'team-resume');
+        control.dataset.teamAction=controlAction;
+        control.dataset.teamId=key;
+        control.disabled=busy;
+        if(busy)control.setAttribute('aria-busy','true');
+        control.title=controlAction==='pause'?
+          '冻结主脑的新动作；已派出的工单和在途执行不会自动停止，需另行核对':
+          '重新核对当前状态、权限与已有产物，再继续推进';
+        actions.append(control);
+      }
+    }
+    card.append(el('div','team-card-head',
+      el('div','team-card-title',el('h3','',str(goal.goal).trim()||'主脑尚未写明目标'),meta),actions));
+    const label=status==='done'?'最终结论':status==='blocked'?'当前阻塞':status==='paused'?'暂停时进展':'当前进展';
+    const summary=str(goal.summary).trim()||
+      (status==='done'?'主脑已完成目标，尚未写入最终结论。':'主脑尚未写入摘要。');
+    card.append(el('p','team-summary',
+      el('span','team-summary-label',label),el('span','team-summary-text',summary)));
+    if(status==='paused')card.append(el('p','team-pause-hint',
+      '已暂停：主脑的新动作已冻结；已派出的工单与在途执行不会因此自动停止，是否仍在运行需另行核对。'));
+    const tasks=arr(goal.tasks).filter(task=>task&&typeof task==='object');
+    const groups=taskGroups(tasks);
+    if(groups.length){
+      const reworks=tasks.filter(task=>Number(task.attempt)>1||str(task.rework_of).trim()).length;
+      const list=el('div','team-tasks',
+        el('h4','team-tasks-title','工作项 · '+groups.length+' 项 / '+tasks.length+' 次尝试'+
+          (reworks?' · 返工轨迹 '+reworks+' 条':'')));
+      for(const group of groups)list.append(taskGroupNode(group));
+      if(status==='done'||status==='blocked'){
+        const history=el('details','team-history',el('summary','team-tasks-title',
+          '查看 '+tasks.length+' 张工作记录'+(reworks?' · 其中返工 '+reworks+' 次':'')),list);
+        card.append(history);
+      }else card.append(list);
+    }else{
+      card.append(el('p','team-empty-tasks','还没有工作项记录。'));
+    }
+    const decisions=teamDecisions(goal.decisions);
+    if(decisions)card.append(decisions);
+    return card;
+  }
+  function teamAction(goal,action){
+    return async()=>{
+      const key=idKey(goal.id);
+      if(!key||teamBusy.has(key))return;
+      teamBusy.add(key);
+      teamNotice=action==='pause'?
+        '正在请求暂停：主脑将停止开始新动作；在途执行需另行核对。':
+        '正在请求继续：主脑会先核对当前状态。';
+      teamNoticeWarn=false;
+      drawTeam();
+      try{
+        await api('team',{id:goal.id,action});
+        if(action==='pause'){
+          teamNotice='已请求暂停：主脑的新动作已冻结；已派出的工单和在途执行不会因此自动停止，是否仍在运行需要另行核对。';
+          teamNoticeWarn=true;
+          notify('已请求暂停目标：新动作冻结，在途执行需另行核对。');
+        }else{
+          teamNotice='已请求继续：主脑会先重新核对当前状态、权限与已有产物，再决定下一步。';
+          teamNoticeWarn=false;
+          notify('已请求继续目标。');
+        }
+        drawTeam();
+        await refresh();
+        drawTeam();
+      }catch(e){
+        teamNotice='';
+        teamNoticeWarn=false;
+        throw e;
+      }finally{
+        teamBusy.delete(key);
+        drawTeam();
+      }
+    };
+  }
+  function scrollTeamHash(){
+    if(location.hash!=='#team'||!teamEnabled()||!teamSection||teamHashScrolled)return;
+    teamHashScrolled=true;
+    teamSection.scrollIntoView?.({block:'start'});
+  }
+  function drawTeam(){
+    if(!teamSection||!teamGoalsHost)return;
+    const on=teamEnabled();
+    teamSection.hidden=!on;
+    if(!on){
+      teamGoalsHost.replaceChildren();
+      if(teamSummary)teamSummary.textContent='';
+      if(teamNoticeEl){teamNoticeEl.hidden=true;teamNoticeEl.textContent='';teamNoticeEl.classList.remove('warn');}
+      teamNotice='';teamNoticeWarn=false;
+      return;
+    }
+    const goals=teamGoals();
+    const active=goals.filter(goal=>TEAM_ACTIVE.has(str(goal.status))).length;
+    const done=goals.filter(goal=>str(goal.status)==='done').length;
+    const paused=goals.filter(goal=>str(goal.status)==='paused').length;
+    if(teamSummary){
+      teamSummary.textContent=goals.length?
+        ['共 '+goals.length+' 个目标',active?active+' 个进行中':'',done?done+' 个已完成':'',
+          paused?paused+' 个已暂停':''].filter(Boolean).join(' · '):
+        '还没有目标';
+    }
+    if(teamNoticeEl){
+      teamNoticeEl.hidden=!teamNotice;
+      teamNoticeEl.textContent=teamNotice;
+      teamNoticeEl.classList.toggle('warn',teamNoticeWarn);
+    }
+    const detailKey=box=>JSON.stringify([box.closest('.team-card')?.dataset.teamGoal,box.className,box.dataset.delivery]);
+    const expanded=new Set([...teamGoalsHost.querySelectorAll('details[open]')].map(detailKey));
+    teamGoalsHost.replaceChildren();
+    if(!goals.length){
+      teamGoalsHost.append(el('p','team-empty',
+        '还没有目标。在主脑对话里直接说清想做的研究或要纠正的方向；只讨论不会派单，明确交办后主脑会核对授权并判断是否转交 Paperclip。'));
+      scrollTeamHash();
+      return;
+    }
+    for(const goal of goals)teamGoalsHost.append(teamCard(goal));
+    teamGoalsHost.querySelectorAll('details').forEach(box=>{box.open=expanded.has(detailKey(box));});
+    scrollTeamHash();
+  }
+
   function draw(){
+    drawTeam();
     const runs=arr(snapshot&&snapshot.runs);
     host.replaceChildren();
     const waiting=runs.filter(r=>r&&r.status==='waiting'&&r.kind!=='chat').length;
-    document.title=waiting?'主脑有问题想核实 · 了解我':'了解我 · 主脑工作台';
+    document.title=waiting?'主脑有问题想核实 · 了解我':teamEnabled()?'主脑工作台':'了解我 · 主脑工作台';
     const home=document.querySelector('nav a[href="#home"]');
     if(home)home.textContent=waiting?'待回复 '+waiting:'了解我';
     if(runs.length){
@@ -898,6 +1239,8 @@
       if(token!==request)return;
       const old=arr(snapshot&&snapshot.runs);
       snapshot=current;
+      applyTeamDefault();
+      applyModeUI();
       syncChatProgress(current.runs);
       renderRoute();
       const key=JSON.stringify(snapshot);
@@ -910,14 +1253,16 @@
       drawLearning();
       if(sync||old.some(o=>o&&o.status==='running'&&
           !current.runs.some(r=>r&&r.id===o.id&&r.status==='running')))await load();
-    }catch(e){failure(e)}
+    }catch(e){
+      if(typeof document!=='undefined'&&document.getElementById&&document.getElementById('message'))failure(e);
+    }
     finally{
       if(token===request){
         const running=arr(snapshot&&snapshot.runs).some(r=>r&&r.status==='running');
         const learning=learningData();
         const syncing=!!learning&&learning.engine==='honcho'&&learning.enabled===true&&
           (learning.reflecting===true||finiteCount(learning.pending)>0||finiteCount(learning.cleanup)>0);
-        pollTimer=setTimeout(()=>refresh(),running?1100:syncing?3000:15000);
+        pollTimer=setTimeout(()=>refresh(),running?1100:teamActive()?1200:syncing?3000:15000);
       }
     }
   }
@@ -960,6 +1305,11 @@
   offline.onchange=renderRoute;
   noLearn.onchange=updateLearnHint;
   modeButtons.forEach(btn=>btn.addEventListener('click',()=>switchMode(btn.dataset.mode)));
+  if(exploreShortcut)exploreShortcut.addEventListener('click',()=>switchMode('explore'));
+  window.addEventListener('hashchange',()=>{
+    teamHashScrolled=false;
+    setTimeout(scrollTeamHash,0);
+  });
   if(newChatButton)newChatButton.addEventListener('click',()=>{
     if(mode!=='chat'||!snapshot||newChatButton.disabled)return;
     chatContinuations.delete(targetKey(snapshot.target));
